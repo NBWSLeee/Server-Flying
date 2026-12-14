@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "id": "flymod",
+  "id": "serverflying",
   "version": "${version}",
-  "name": "Fly Mod",
+  "name": "Server Flying",
   "description": "Server-side flight with per-player controls and optional operators-only access.",
   "authors": ["pingplus"],
   "contact": {},
@@ -10,9 +10,10 @@
   "environment": "*",
   "entrypoints": {
     "main": [
-      "pingplus.flyhacks.FlyMod"
+      "top.yukinosuki.serverflying.ServerFlying"
     ]
   },
+  "mixins": ["serverflying.mixins.json"],
   "depends": {
     "fabricloader": ">=${loader_version}",
     "fabric-api": ">=${fabric_api_version}",

@@ -1,4 +1,4 @@
-package pingplus.flyhacks;
+package top.yukinosuki.serverflying;
 
 import com.mojang.authlib.GameProfile;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -16,18 +16,23 @@ import net.minecraft.commands.ExecutionCommandSource;
 import net.minecraft.commands.ParseContext;
 import net.minecraft.commands.ServerPlayerSuggestionContext;
 import net.minecraft.commands.SuggestionBox;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ClientboundCommandsPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerAbilitiesPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.server.players.NameAndId;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
 
 public class FlyGameTests {
     @GameTest
@@ -178,21 +183,79 @@ public class FlyGameTests {
     }
 
     @GameTest
-    public void accessSettingPersists(GameTestHelper helper) throws IOException {
-        Path directory = Files.createTempDirectory("flymod-config-test-");
-        Path path = directory.resolve("flymod.properties");
+    public void fallDamageFollowsPersonalAndForcedGlobalSettings(GameTestHelper helper) throws CommandSyntaxException {
+        ServerPlayer player = player(helper, GameType.SURVIVAL);
+        ServerPlayer other = player(helper, GameType.SURVIVAL);
+        CommandSourceStack ordinary = player.createCommandSourceStack().withPermission(LevelBasedPermissionSet.ALL);
+        CommandSourceStack console = helper.getLevel().getServer().createCommandSourceStack();
+        execute(player, "fly");
+        execute(other, "fly");
+        player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        other.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        ServerboundPlayerAbilitiesPacket stopFlying = new ServerboundPlayerAbilitiesPacket(new Abilities());
+        player.connection.handlePlayerAbilities(stopFlying);
+        other.connection.handlePlayerAbilities(stopFlying);
+        rejects(helper, ordinary, "fly fallDamage global true force");
+        try {
+            helper.assertFalse(landingDamages(helper, player), "Mod flight should grant immunity by default");
+            execute(ordinary, "fly fallDamage");
+            execute(console, "fly fallDamage global false force");
+            rejects(helper, ordinary, "fly fallDamage");
+            rejects(helper, ordinary, "fly fallDamage true");
+            rejects(helper, ordinary, "fly fallDamage default");
+            helper.assertFalse(landingDamages(helper, player), "The forced value must override personal damage");
+            execute(console, "fly fallDamage global force false");
+            helper.assertTrue(landingDamages(helper, player), "Unlocking must restore the player's damage setting");
+            helper.assertTrue(player.getAbilities().mayfly, "Taking fall damage must preserve permission to fly");
+            helper.assertFalse(landingDamages(helper, other), "Personal changes must not affect another player");
+            execute(other, "fly fallDamage false");
+            execute(console, "fly fallDamage global true");
+            helper.assertFalse(landingDamages(helper, other), "A personal override must beat an unlocked global value");
+            execute(console, "fly fallDamage global force true");
+            helper.assertTrue(landingDamages(helper, other), "Locking must enforce damage for players who opted out");
+        } finally {
+            execute(console, "fly fallDamage global false force");
+            execute(console, "fly fallDamage global force false");
+            execute(player, "fly fallDamage default");
+            execute(other, "fly fallDamage default");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void settingsPersist(GameTestHelper helper) throws IOException {
+        Path directory = Files.createTempDirectory("serverflying-config-test-");
+        Path path = directory.resolve("serverflying.properties");
         try {
             FlyConfig config = new FlyConfig(path);
+            UUID player = UUID.randomUUID();
             helper.assertFalse(config.operatorsOnly(), "Flight must be public by default");
             config.setOperatorsOnly(true);
-            helper.assertTrue(new FlyConfig(path).operatorsOnly(), "Operators-only access must survive reload");
+            config = new FlyConfig(path);
+            helper.assertTrue(config.operatorsOnly(), "Operators-only access must survive reload");
+            helper.assertFalse(config.fallDamage(player), "Old settings files must preserve default fall immunity");
+            config.setPlayerFallDamage(player, false);
+            config.setGlobalFallDamage(true, true);
             config.setOperatorsOnly(false);
-            helper.assertFalse(new FlyConfig(path).operatorsOnly(), "Public access must survive reload");
+            config = new FlyConfig(path);
+            helper.assertFalse(config.operatorsOnly(), "Public access must survive reload");
+            helper.assertTrue(config.forceFallDamage() && config.fallDamage(player), "The global lock must survive reload");
+            config.setGlobalFallDamage(true, false);
+            helper.assertFalse(new FlyConfig(path).fallDamage(player), "A saved personal override must survive the lock");
+            config.setPlayerFallDamage(player, null);
+            helper.assertTrue(new FlyConfig(path).fallDamage(player), "Clearing an override must restore the global default");
         } finally {
             Files.deleteIfExists(path);
             Files.deleteIfExists(directory);
         }
         helper.succeed();
+    }
+
+    private static boolean landingDamages(GameTestHelper helper, ServerPlayer player) {
+        float health = player.getHealth();
+        Blocks.STONE.fallOn(helper.getLevel(), Blocks.STONE.defaultBlockState(), BlockPos.containing(player.position()),
+                player, 8.0);
+        return player.getHealth() < health;
     }
 
     private static ServerPlayer player(GameTestHelper helper, GameType mode) {

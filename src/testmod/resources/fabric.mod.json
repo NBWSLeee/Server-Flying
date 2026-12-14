@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
-  "id": "flymod_test",
+  "id": "serverflying_test",
   "version": "1.0.0",
-  "name": "Fly Mod regression tests",
+  "name": "Server Flying regression tests",
   "environment": "server",
   "entrypoints": {
-    "fabric-gametest": ["pingplus.flyhacks.FlyGameTests"]
+    "fabric-gametest": ["top.yukinosuki.serverflying.FlyGameTests"]
   },
   "depends": {
-    "flymod": "*"
+    "serverflying": "*"
   }
 }

@@ -1,4 +1,4 @@
-package pingplus.flyhacks;
+package top.yukinosuki.serverflying;
 
 import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.commands.CommandSourceStack;

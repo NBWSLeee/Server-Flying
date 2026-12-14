@@ -39,18 +39,18 @@ sourceSets {
 loom {
     splitEnvironmentSourceSets()
     mods {
-        flymod {
+        serverflying {
             sourceSet sourceSets.main
             sourceSet sourceSets.client
         }
-        flymod_test {
+        serverflying_test {
             sourceSet sourceSets.testmod
         }
     }
     runs {
         gametest {
             server()
-            name 'Fly Mod GameTests'
+            name 'Server Flying GameTests'
             source sourceSets.testmod
             vmArg '-Dfabric-api.gametest'
             vmArg "-Dfabric-api.gametest.report-file=${layout.buildDirectory.file('gametest-results.xml').get().asFile}"

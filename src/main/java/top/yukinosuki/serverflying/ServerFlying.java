@@ -1,4 +1,4 @@
-package pingplus.flyhacks;
+package top.yukinosuki.serverflying;
 
 import java.io.IOException;
 import net.fabricmc.api.ModInitializer;
@@ -7,19 +7,24 @@ import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-public class FlyMod implements ModInitializer {
-    static final Logger LOGGER = LoggerFactory.getLogger("flymod");
+public class ServerFlying implements ModInitializer {
+    static final Logger LOGGER = LoggerFactory.getLogger("Server Flying");
+    private static Fly fly;
+
+    public static boolean takesFallDamage(ServerPlayer player) {
+        return fly != null && fly.takesFallDamage(player);
+    }
 
     @Override
     public void onInitialize() {
-        final Fly fly;
         try {
-            fly = new Fly(new FlyConfig(FabricLoader.getInstance().getConfigDir().resolve("flymod.properties")));
+            fly = new Fly(new FlyConfig(FabricLoader.getInstance().getConfigDir().resolve("serverflying.properties")));
         } catch (IOException exception) {
-            throw new IllegalStateException("Could not load Fly Mod configuration", exception);
+            throw new IllegalStateException("Could not load Server Flying configuration", exception);
         }
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
             CommandRegistry.registerCommands(dispatcher, fly);

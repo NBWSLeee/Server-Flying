@@ -1,6 +1,7 @@
-package pingplus.flyhacks;
+package top.yukinosuki.serverflying;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
 import java.io.IOException;
@@ -27,6 +28,10 @@ public final class Fly {
             Component.literal("Flight is restricted to operators."));
     private static final SimpleCommandExceptionType NOT_ENABLED = new SimpleCommandExceptionType(
             Component.literal("Enable flight with /fly before setting its speed."));
+    private static final SimpleCommandExceptionType SAVE_FAILED = new SimpleCommandExceptionType(
+            Component.literal("Could not save fall damage settings. Check the server log."));
+    private static final SimpleCommandExceptionType FALL_DAMAGE_LOCKED = new SimpleCommandExceptionType(
+            Component.literal("The server has locked Server Flying fall damage for all players."));
     private static final PermissionProviderCheck<CommandSourceStack> OPERATOR = new PermissionProviderCheck<>(
             CommandPermissionLevels.LEVEL_GAMEMASTERS);
     private final Map<UUID, FlightState> players = new HashMap<>();
@@ -44,6 +49,7 @@ public final class Fly {
                 .then(Commands.argument("speed", FloatArgument.floatArg(0.1f, 100.0f))
                         .executes(context -> setFlySpeed(context.getSource(),
                                 FloatArgument.getFloat(context, "speed"))))
+                .then(fallDamageCommand())
                 .then(Commands.literal("operatorsOnly")
                         .requires(OPERATOR)
                         .executes(context -> {
@@ -54,6 +60,32 @@ public final class Fly {
                         .then(Commands.argument("enabled", BooleanArgument.bool())
                                 .executes(context -> setOperatorsOnly(context.getSource(),
                                         BooleanArgument.getBool(context, "enabled"))))));
+    }
+
+    private LiteralArgumentBuilder<CommandSourceStack> fallDamageCommand() {
+        return Commands.literal("fallDamage")
+                .executes(context -> {
+                    CommandSourceStack source = context.getSource();
+                    return setPlayerFallDamage(source, !config.fallDamage(source.getPlayerOrException().getUUID()));
+                })
+                .then(Commands.argument("enabled", BooleanArgument.bool())
+                        .executes(context -> setPlayerFallDamage(context.getSource(),
+                                BooleanArgument.getBool(context, "enabled"))))
+                .then(Commands.literal("default")
+                        .executes(context -> setPlayerFallDamage(context.getSource(), null)))
+                .then(Commands.literal("global").requires(OPERATOR)
+                        .executes(context -> setGlobalFallDamage(context.getSource(),
+                                !config.globalFallDamage(), config.forceFallDamage()))
+                        .then(Commands.argument("enabled", BooleanArgument.bool())
+                                .executes(context -> setGlobalFallDamage(context.getSource(),
+                                        BooleanArgument.getBool(context, "enabled"), config.forceFallDamage()))
+                                .then(Commands.literal("force")
+                                        .executes(context -> setGlobalFallDamage(context.getSource(),
+                                                BooleanArgument.getBool(context, "enabled"), true))))
+                        .then(Commands.literal("force")
+                                .then(Commands.argument("locked", BooleanArgument.bool())
+                                        .executes(context -> setGlobalFallDamage(context.getSource(),
+                                                config.globalFallDamage(), BooleanArgument.getBool(context, "locked"))))));
     }
 
     private boolean canUse(PermissionSet permissions) {
@@ -98,6 +130,48 @@ public final class Fly {
         return 1;
     }
 
+    private int setPlayerFallDamage(CommandSourceStack source, Boolean enabled) throws CommandSyntaxException {
+        requireAccess(source);
+        if (config.forceFallDamage()) {
+            throw FALL_DAMAGE_LOCKED.create();
+        }
+        UUID player = source.getPlayerOrException().getUUID();
+        try {
+            config.setPlayerFallDamage(player, enabled);
+        } catch (IOException exception) {
+            ServerFlying.LOGGER.error("Could not save player fall damage setting for {}", player, exception);
+            throw SAVE_FAILED.create();
+        }
+        String state = config.fallDamage(player) ? "enabled" : "disabled";
+        source.sendSuccess(() -> Component.literal("Your Server Flying fall damage is " + state
+                + (enabled == null ? " (following the server default)." : ".")), false);
+        return 1;
+    }
+
+    private int setGlobalFallDamage(CommandSourceStack source, boolean enabled, boolean forced)
+            throws CommandSyntaxException {
+        if (!OPERATOR.test(source)) {
+            throw OPERATORS_ONLY.create();
+        }
+        try {
+            config.setGlobalFallDamage(enabled, forced);
+        } catch (IOException exception) {
+            ServerFlying.LOGGER.error("Could not save global fall damage setting", exception);
+            throw SAVE_FAILED.create();
+        }
+        source.sendSuccess(() -> Component.literal("Global Server Flying fall damage is "
+                + (enabled ? "enabled" : "disabled")
+                + (forced ? " (locked for all players)." : " (players can override it).")), true);
+        return 1;
+    }
+
+    boolean takesFallDamage(ServerPlayer player) {
+        FlightState state = players.get(player.getUUID());
+        return state != null && !state.allowedBefore() && state.gameMode() == player.gameMode()
+                && !player.isCreative() && !player.isSpectator() && !player.getAbilities().flying
+                && config.fallDamage(player.getUUID());
+    }
+
     private int setOperatorsOnly(CommandSourceStack source, boolean enabled) throws CommandSyntaxException {
         if (!OPERATOR.test(source)) {
             throw OPERATORS_ONLY.create();
@@ -105,7 +179,7 @@ public final class Fly {
         try {
             config.setOperatorsOnly(enabled);
         } catch (IOException exception) {
-            FlyMod.LOGGER.error("Could not save Fly Mod configuration", exception);
+            ServerFlying.LOGGER.error("Could not save Server Flying configuration", exception);
             source.sendFailure(Component.literal("Could not save flight access settings. Check the server log."));
             return 0;
         }
