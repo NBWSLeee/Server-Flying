@@ -1,20 +1,24 @@
 package pingplus.flyhacks;
 
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.BoolArgumentType;
-import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
+import net.minecraft.commands.CommandPermissionLevels;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.BooleanArgument;
+import net.minecraft.commands.arguments.FloatArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.permissions.Permissions;
+import net.minecraft.server.permissions.PermissionLevel;
+import net.minecraft.server.permissions.PermissionProviderCheck;
+import net.minecraft.server.permissions.PermissionSet;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.level.GameType;
 
@@ -23,6 +27,8 @@ public final class Fly {
             Component.literal("Flight is restricted to operators."));
     private static final SimpleCommandExceptionType NOT_ENABLED = new SimpleCommandExceptionType(
             Component.literal("Enable flight with /fly before setting its speed."));
+    private static final PermissionProviderCheck<CommandSourceStack> OPERATOR = new PermissionProviderCheck<>(
+            CommandPermissionLevels.LEVEL_GAMEMASTERS);
     private final Map<UUID, FlightState> players = new HashMap<>();
     private final FlyConfig config;
 
@@ -32,33 +38,30 @@ public final class Fly {
 
     public void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("fly")
-                .requires(this::canUse)
+                .requires(PermissionPredicates.custom(context -> !config.operatorsOnly()
+                        || context.permissionLevel().isEqualOrHigherThan(PermissionLevel.GAMEMASTERS), true))
                 .executes(context -> toggleFly(context.getSource()))
-                .then(Commands.argument("speed", FloatArgumentType.floatArg(0.1f, 100.0f))
+                .then(Commands.argument("speed", FloatArgument.floatArg(0.1f, 100.0f))
                         .executes(context -> setFlySpeed(context.getSource(),
-                                FloatArgumentType.getFloat(context, "speed"))))
+                                FloatArgument.getFloat(context, "speed"))))
                 .then(Commands.literal("operatorsOnly")
-                        .requires(Fly::isOperator)
+                        .requires(OPERATOR)
                         .executes(context -> {
                             context.getSource().sendSuccess(() -> Component.literal(
                                     "Operators-only flight: " + config.operatorsOnly()), false);
                             return 1;
                         })
-                        .then(Commands.argument("enabled", BoolArgumentType.bool())
+                        .then(Commands.argument("enabled", BooleanArgument.bool())
                                 .executes(context -> setOperatorsOnly(context.getSource(),
-                                        BoolArgumentType.getBool(context, "enabled"))))));
+                                        BooleanArgument.getBool(context, "enabled"))))));
     }
 
-    private static boolean isOperator(CommandSourceStack source) {
-        return source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
-    }
-
-    private boolean canUse(CommandSourceStack source) {
-        return !config.operatorsOnly() || isOperator(source);
+    private boolean canUse(PermissionSet permissions) {
+        return !config.operatorsOnly() || CommandPermissionLevels.LEVEL_GAMEMASTERS.check(permissions);
     }
 
     private void requireAccess(CommandSourceStack source) throws CommandSyntaxException {
-        if (!canUse(source)) {
+        if (!canUse(source.permissions())) {
             throw OPERATORS_ONLY.create();
         }
     }
@@ -96,7 +99,7 @@ public final class Fly {
     }
 
     private int setOperatorsOnly(CommandSourceStack source, boolean enabled) throws CommandSyntaxException {
-        if (!isOperator(source)) {
+        if (!OPERATOR.test(source)) {
             throw OPERATORS_ONLY.create();
         }
         try {
@@ -135,7 +138,7 @@ public final class Fly {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             FlightState state = players.get(player.getUUID());
             if (state != null && (state.gameMode() != player.gameMode()
-                    || !canUse(player.createCommandSourceStack()))) {
+                    || !canUse(player.permissions()))) {
                 disable(player);
             }
         }

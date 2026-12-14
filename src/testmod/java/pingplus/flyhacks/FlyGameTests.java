@@ -2,6 +2,7 @@ package pingplus.flyhacks;
 
 import com.mojang.authlib.GameProfile;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -11,9 +12,15 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.ExecutionCommandSource;
+import net.minecraft.commands.ParseContext;
+import net.minecraft.commands.ServerPlayerSuggestionContext;
+import net.minecraft.commands.SuggestionBox;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ClientboundCommandsPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
@@ -92,11 +99,13 @@ public class FlyGameTests {
         server.getPlayerList().op(operatorId, Optional.of(LevelBasedPermissionSet.GAMEMASTER), Optional.empty());
         CommandSourceStack ordinary = player.createCommandSourceStack().withPermission(LevelBasedPermissionSet.ALL);
         CommandSourceStack operator = operatorPlayer.createCommandSourceStack();
+        helper.assertTrue(clientHasFlyCommand(player), "Ordinary players must receive the public flight command");
         rejects(helper, ordinary, "fly operatorsOnly true");
         execute(ordinary, "fly");
         try {
             execute(operator, "fly operatorsOnly true");
             helper.assertFalse(player.getAbilities().mayfly, "Restricting access must revoke active non-operator flight");
+            helper.assertFalse(clientHasFlyCommand(player), "Ordinary players must lose the restricted flight command");
             rejects(helper, ordinary, "fly");
             rejects(helper, ordinary, "fly 2");
             rejects(helper, ordinary, "fly operatorsOnly false");
@@ -110,6 +119,7 @@ public class FlyGameTests {
             execute(server.createCommandSourceStack(), "fly operatorsOnly false");
             server.getPlayerList().deop(operatorId);
         }
+        helper.assertTrue(clientHasFlyCommand(player), "Ordinary players must receive the public flight command again");
         execute(ordinary, "fly");
         helper.assertTrue(player.getAbilities().flying, "Public access can be restored without a restart");
         helper.succeed();
@@ -214,7 +224,21 @@ public class FlyGameTests {
     }
 
     private static void execute(CommandSourceStack source, String command) throws CommandSyntaxException {
-        source.getServer().getCommands().getDispatcher().execute(command, source);
+        source.getServer().getCommands().parseBox().parse(command, ParseContext.of(source))
+                .unpack().executeAll(source, ExecutionCommandSource.resultConsumer());
+    }
+
+    private static boolean clientHasFlyCommand(ServerPlayer player) {
+        ClientboundCommandsPacket packet = player.level().getServer().getCommands().suggestionBox().toPacket(player);
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            ClientboundCommandsPacket.STREAM_CODEC.encode(buffer, packet);
+            SuggestionBox clientCommands = SuggestionBox.fromPacket(ClientboundCommandsPacket.STREAM_CODEC.decode(buffer));
+            return clientCommands.parse("fly", new ServerPlayerSuggestionContext(player)).parseResults()
+                    .getContext().getCommand() != null;
+        } finally {
+            buffer.release();
+        }
     }
 
     private static void rejects(GameTestHelper helper, CommandSourceStack source, String command) {

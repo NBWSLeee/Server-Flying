@@ -1,8 +1,8 @@
 # Server-side Fly Mod 
 https://modrinth.com/mod/fly-mod
 
-Fabric mod for **Minecraft 26.3**. Install on the server; vanilla clients supported.
-Requires Java 25+, Fabric Loader 0.19.5+, and Fabric API 0.163.0+26.3.
+Fabric mod for **Minecraft 26.4**. Install on the server; vanilla clients supported.
+Requires Java 25+, Fabric Loader 0.20.1+, and Fabric API 0.169.4+26.4.
 
 ## Downloads since release
 
@@ -25,6 +25,6 @@ Flight is available to everyone by default. Each player's toggle is independent.
 Operators need permission level 2+. The access setting persists in `config/flymod.properties`.
 
 Build and run regression tests: `./gradlew build`.
-Install `build/libs/flymod-2.0.0+26.3.jar`.
+Install `build/libs/flymod-2.0.0+26.4.jar`.
 
 Test in a local world: `./gradlew runClient`.
