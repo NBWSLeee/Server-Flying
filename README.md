@@ -27,5 +27,3 @@ Build and run regression tests: `./gradlew build`.
 Install `build/libs/server-flying-2.0.1+26.4.jar`.
 
 Test in a local world: `./gradlew runClient`.
-
-Forked from [Serverside-Fly-Mod](https://github.com/AeroAlpine/Serverside-Fly-Mod) by pingplus.
