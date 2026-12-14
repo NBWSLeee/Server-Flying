@@ -6,7 +6,7 @@ Server Flying is a server-side Fabric mod that adds `/fly` to Minecraft. Players
 
 | Minecraft | Mod version | Source branch | Java | Fabric Loader | Fabric API |
 | --- | --- | --- | --- | --- | --- |
-| 26.4 | `2.0.1+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
+| 26.4 | `1.0.0+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
 
 ## Installation
 
@@ -30,6 +30,8 @@ Flight is available to everyone by default. Each player's toggle is independent.
 | `/fly operatorsOnly` | Show the access setting | Operators / console |
 | `/fly operatorsOnly true` | Restrict flight to operators | Operators / console |
 | `/fly operatorsOnly false` | Allow everyone to fly | Operators / console |
+
+If `/fly` was enabled when you logged out, flight resumes at your saved speed when you reconnect, provided you still have permission to use it. Changing game modes preserves `/fly` and its speed while you have permission. Respawning after death clears the mod's flight state and saved speed.
 
 Operators need permission level 2+. The settings persist in `config/serverflying.properties`.
 Fall damage is disabled by default while Server Flying grants flight. When enabled, normal fall damage applies after you stop flying even while `/fly` is still enabled. While locked, everyone follows the global value and personal commands are blocked. Unlocking restores saved personal settings.
