@@ -8,6 +8,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Abilities;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -17,6 +18,10 @@ public class ServerFlying implements ModInitializer {
 
     public static boolean takesFallDamage(ServerPlayer player) {
         return fly != null && fly.takesFallDamage(player);
+    }
+
+    public static Abilities.Packed abilitiesForSave(ServerPlayer player, Abilities.Packed abilities) {
+        return fly == null ? abilities : fly.abilitiesForSave(player, abilities);
     }
 
     @Override
@@ -29,7 +34,8 @@ public class ServerFlying implements ModInitializer {
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
             CommandRegistry.registerCommands(dispatcher, fly);
         });
-        ServerPlayerEvents.LEAVE.register(fly::disable);
+        ServerPlayerEvents.JOIN.register(fly::restore);
+        ServerPlayerEvents.LEAVE.register(fly::leave);
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> fly.disable(newPlayer));
         ServerTickEvents.END_SERVER_TICK.register(fly::tick);
         ServerLifecycleEvents.SERVER_STOPPING.register(fly::stop);

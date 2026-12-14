@@ -4,10 +4,13 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
+import com.mojang.serialization.Codec;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
+import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
 import net.minecraft.commands.CommandPermissionLevels;
 import net.minecraft.commands.CommandSourceStack;
@@ -15,6 +18,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.BooleanArgument;
 import net.minecraft.commands.arguments.FloatArgument;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.PermissionLevel;
@@ -34,6 +38,8 @@ public final class Fly {
             Component.literal("The server has locked Server Flying fall damage for all players."));
     private static final PermissionProviderCheck<CommandSourceStack> OPERATOR = new PermissionProviderCheck<>(
             CommandPermissionLevels.LEVEL_GAMEMASTERS);
+    private static final AttachmentType<Float> SAVED_FLIGHT_SPEED = AttachmentRegistry.createPersistent(
+            Identifier.fromNamespaceAndPath("serverflying", "flight"), Codec.FLOAT.fieldOf("speed").codec());
     private final Map<UUID, FlightState> players = new HashMap<>();
     private final FlyConfig config;
 
@@ -105,16 +111,34 @@ public final class Fly {
             disable(player);
             source.sendSuccess(() -> Component.literal("Flying disabled!"), false);
         } else {
-            Abilities abilities = player.getAbilities();
-            players.put(player.getUUID(), new FlightState(player.gameMode(), abilities.mayfly,
-                    abilities.getFlyingSpeed()));
-            abilities.mayfly = true;
-            abilities.flying = true;
-            player.resetFallDistance();
-            player.onUpdateAbilities();
+            float speed = player.getAbilities().getFlyingSpeed();
+            player.setAttached(SAVED_FLIGHT_SPEED, speed);
+            enable(player, speed);
             source.sendSuccess(() -> Component.literal("Flying enabled!"), false);
         }
         return 1;
+    }
+
+    void restore(ServerPlayer player) {
+        Float speed = player.getAttached(SAVED_FLIGHT_SPEED);
+        if (speed == null) {
+            return;
+        }
+        if (canUse(player.permissions())) {
+            enable(player, speed);
+        } else {
+            player.removeAttached(SAVED_FLIGHT_SPEED);
+        }
+    }
+
+    private void enable(ServerPlayer player, float speed) {
+        Abilities abilities = player.getAbilities();
+        players.put(player.getUUID(), new FlightState(player.gameMode(), abilities.mayfly, abilities.getFlyingSpeed()));
+        abilities.mayfly = true;
+        abilities.flying = true;
+        abilities.setFlyingSpeed(speed);
+        player.resetFallDistance();
+        player.onUpdateAbilities();
     }
 
     private int setFlySpeed(CommandSourceStack source, float speed) throws CommandSyntaxException {
@@ -124,7 +148,9 @@ public final class Fly {
             throw NOT_ENABLED.create();
         }
         // User-facing values are multiples of vanilla's default flight speed.
-        player.getAbilities().setFlyingSpeed(0.05f * speed);
+        float flyingSpeed = 0.05f * speed;
+        player.setAttached(SAVED_FLIGHT_SPEED, flyingSpeed);
+        player.getAbilities().setFlyingSpeed(flyingSpeed);
         player.onUpdateAbilities();
         source.sendSuccess(() -> Component.literal("Flying speed set to " + speed + "x!"), false);
         return 1;
@@ -195,17 +221,38 @@ public final class Fly {
     }
 
     void disable(ServerPlayer player) {
+        player.removeAttached(SAVED_FLIGHT_SPEED);
+        clearAbilities(player);
+    }
+
+    void leave(ServerPlayer player) {
+        if (players.containsKey(player.getUUID()) && !canUse(player.permissions())) {
+            player.removeAttached(SAVED_FLIGHT_SPEED);
+        }
+        clearAbilities(player);
+    }
+
+    private void clearAbilities(ServerPlayer player) {
         FlightState previous = players.remove(player.getUUID());
         if (previous == null) {
             return;
         }
         Abilities abilities = player.getAbilities();
-        boolean nativeFlight = player.isCreative() || player.isSpectator();
-        abilities.mayfly = nativeFlight || (player.gameMode() == previous.gameMode() && previous.allowedBefore());
-        abilities.flying = player.isSpectator();
-        abilities.setFlyingSpeed(previous.speedBefore());
+        abilities.apply(withoutModFlight(player, abilities.pack(), previous));
         player.resetFallDistance();
         player.onUpdateAbilities();
+    }
+
+    Abilities.Packed abilitiesForSave(ServerPlayer player, Abilities.Packed abilities) {
+        FlightState state = players.get(player.getUUID());
+        return state == null ? abilities : withoutModFlight(player, abilities, state);
+    }
+
+    private static Abilities.Packed withoutModFlight(ServerPlayer player, Abilities.Packed abilities, FlightState state) {
+        boolean canFly = player.isCreative() || player.isSpectator()
+                || (player.gameMode() == state.gameMode() && state.allowedBefore());
+        return new Abilities.Packed(abilities.invulnerable(), player.isSpectator(), canFly,
+                abilities.instabuild(), abilities.mayBuild(), state.speedBefore(), abilities.walkingSpeed());
     }
 
     void tick(MinecraftServer server) {
@@ -220,11 +267,12 @@ public final class Fly {
 
     void stop(MinecraftServer server) {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            disable(player);
+            leave(player);
         }
         players.clear();
     }
 
     private record FlightState(GameType gameMode, boolean allowedBefore, float speedBefore) {
     }
+
 }

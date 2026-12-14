@@ -18,6 +18,7 @@ import net.minecraft.commands.ServerPlayerSuggestionContext;
 import net.minecraft.commands.SuggestionBox;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
@@ -29,10 +30,13 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.server.players.NameAndId;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
 
 public class FlyGameTests {
     @GameTest
@@ -161,16 +165,47 @@ public class FlyGameTests {
     }
 
     @GameTest
-    public void disconnectDoesNotLeaveStaleFlight(GameTestHelper helper) throws CommandSyntaxException {
+    public void reconnectRestoresSavedFlight(GameTestHelper helper) throws CommandSyntaxException {
         ServerPlayer original = player(helper, GameType.SURVIVAL);
         execute(original, "fly");
-        execute(original, "fly 3");
-        helper.getLevel().getServer().getPlayerList().remove(original);
+        execute(original, "fly 2");
+        MinecraftServer server = helper.getLevel().getServer();
+        TagValueOutput autosave = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, server.registryAccess());
+        original.saveWithoutId(autosave);
+        Abilities.Packed vanilla = autosave.buildResult().read("abilities", Abilities.Packed.CODEC).orElseThrow();
+        helper.assertFalse(vanilla.mayFly(), "An autosave must keep mod flight out of vanilla abilities");
+        helper.assertValueEqual(vanilla.flyingSpeed(), 0.05f, "An autosave must preserve the original flight speed");
+        helper.assertTrue(original.getAbilities().flying, "Saving must preserve the player's active flight");
+
+        server.getPlayerList().remove(original);
         helper.assertFalse(original.getAbilities().mayfly, "Disconnect must clear flight before player data is saved");
         helper.assertValueEqual(original.getAbilities().getFlyingSpeed(), 0.05f, "Disconnect must restore speed");
-        ServerPlayer reconnected = player(helper, GameType.SURVIVAL, original.getGameProfile());
+        ServerPlayer reconnected = reconnect(helper, original);
+        helper.assertTrue(reconnected.getAbilities().flying, "A saved toggle must restore flight on login");
+        helper.assertValueEqual(reconnected.getAbilities().getFlyingSpeed(), 0.1f, "Login must restore the mod speed");
         execute(reconnected, "fly");
-        helper.assertTrue(reconnected.getAbilities().flying, "The first toggle after reconnect must enable flight");
+        helper.assertFalse(reconnected.getAbilities().mayfly, "The first toggle after login must disable mod flight");
+        server.getPlayerList().remove(reconnected);
+        helper.assertFalse(reconnect(helper, reconnected).getAbilities().mayfly, "Flight stays off after another login");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void reconnectChecksCurrentPermissions(GameTestHelper helper) throws CommandSyntaxException {
+        ServerPlayer original = player(helper, GameType.SURVIVAL);
+        MinecraftServer server = helper.getLevel().getServer();
+        CommandSourceStack console = server.createCommandSourceStack();
+        execute(original, "fly");
+        server.getPlayerList().remove(original);
+        try {
+            execute(console, "fly operatorsOnly true");
+            ServerPlayer denied = reconnect(helper, original);
+            helper.assertFalse(denied.getAbilities().mayfly, "A saved toggle must not bypass current restrictions");
+            server.getPlayerList().remove(denied);
+        } finally {
+            execute(console, "fly operatorsOnly false");
+        }
+        helper.assertFalse(reconnect(helper, original).getAbilities().mayfly, "A denied toggle must be cleared");
         helper.succeed();
     }
 
@@ -263,13 +298,24 @@ public class FlyGameTests {
     }
 
     private static ServerPlayer player(GameTestHelper helper, GameType mode, GameProfile profile) {
+        ServerPlayer player = join(helper, profile, Optional.empty());
+        player.setGameMode(mode);
+        return player;
+    }
+
+    private static ServerPlayer reconnect(GameTestHelper helper, ServerPlayer previous) {
+        Optional<CompoundTag> data = helper.getLevel().getServer().getPlayerList().loadPlayerData(previous.nameAndId());
+        return join(helper, previous.getGameProfile(), Optional.of(data.orElseThrow()));
+    }
+
+    private static ServerPlayer join(GameTestHelper helper, GameProfile profile, Optional<CompoundTag> data) {
         MinecraftServer server = helper.getLevel().getServer();
         CommonListenerCookie cookie = CommonListenerCookie.createInitial(profile, false);
         ServerPlayer player = new ServerPlayer(server, helper.getLevel(), profile, cookie.clientInformation());
+        data.ifPresent(tag -> player.load(TagValueInput.create(ProblemReporter.DISCARDING, server.registryAccess(), tag)));
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
         new EmbeddedChannel(connection);
         server.getPlayerList().placeNewPlayer(connection, player, cookie);
-        player.setGameMode(mode);
         cleanup(helper, player);
         return player;
     }
