@@ -135,17 +135,26 @@ public class FlyGameTests {
     }
 
     @GameTest
-    public void gameModeChangesClearTheToggle(GameTestHelper helper) throws CommandSyntaxException {
+    public void gameModeChangesPreserveFlight(GameTestHelper helper) throws CommandSyntaxException {
         ServerPlayer player = player(helper, GameType.SURVIVAL);
         execute(player, "fly");
-        execute(player, "fly 3");
-        player.setGameMode(GameType.CREATIVE);
-        ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(helper.getLevel().getServer());
-        helper.assertTrue(player.getAbilities().mayfly, "Changing to Creative retains native flight");
-        helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f, "Game mode changes restore speed");
-        player.setGameMode(GameType.SURVIVAL);
+        execute(player, "fly 2");
+        for (GameType mode : new GameType[] { GameType.CREATIVE, GameType.SPECTATOR, GameType.ADVENTURE,
+                GameType.SURVIVAL }) {
+            player.setGameMode(mode);
+            ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(helper.getLevel().getServer());
+            helper.assertTrue(player.getAbilities().mayfly && player.getAbilities().flying,
+                    "Changing to " + mode + " must preserve active flight");
+            helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.1f, "Mode changes must preserve mod speed");
+        }
+
+        player.connection.handlePlayerAbilities(new ServerboundPlayerAbilitiesPacket(new Abilities()));
+        player.setGameMode(GameType.ADVENTURE);
+        helper.assertTrue(player.getAbilities().mayfly, "Grounded players must retain permission to fly");
+        helper.assertFalse(player.getAbilities().flying, "A mode change must not start flight for a grounded player");
         execute(player, "fly");
-        helper.assertTrue(player.getAbilities().flying, "The next toggle must enable flight after a game mode change");
+        helper.assertFalse(player.getAbilities().mayfly, "Disabling after a mode change must remove mod flight");
+        helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f, "Disabling must restore the original speed");
         helper.succeed();
     }
 
@@ -169,6 +178,7 @@ public class FlyGameTests {
         ServerPlayer original = player(helper, GameType.SURVIVAL);
         execute(original, "fly");
         execute(original, "fly 2");
+        original.setGameMode(GameType.ADVENTURE);
         MinecraftServer server = helper.getLevel().getServer();
         TagValueOutput autosave = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, server.registryAccess());
         original.saveWithoutId(autosave);

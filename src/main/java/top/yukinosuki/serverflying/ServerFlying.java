@@ -24,6 +24,12 @@ public class ServerFlying implements ModInitializer {
         return fly == null ? abilities : fly.abilitiesForSave(player, abilities);
     }
 
+    public static void afterGameModeChange(ServerPlayer player, boolean wasFlying) {
+        if (fly != null) {
+            fly.afterGameModeChange(player, wasFlying);
+        }
+    }
+
     @Override
     public void onInitialize() {
         try {

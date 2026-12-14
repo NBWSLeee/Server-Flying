@@ -141,6 +141,23 @@ public final class Fly {
         player.onUpdateAbilities();
     }
 
+    void afterGameModeChange(ServerPlayer player, boolean wasFlying) {
+        UUID id = player.getUUID();
+        FlightState previous = players.get(id);
+        if (previous == null) {
+            return;
+        }
+        if (!canUse(player.permissions())) {
+            disable(player);
+            return;
+        }
+        Abilities abilities = player.getAbilities();
+        players.put(id, new FlightState(player.gameMode(), abilities.mayfly, previous.speedBefore()));
+        abilities.mayfly = true;
+        abilities.flying = wasFlying || player.isSpectator();
+        abilities.setFlyingSpeed(player.getAttachedOrThrow(SAVED_FLIGHT_SPEED));
+    }
+
     private int setFlySpeed(CommandSourceStack source, float speed) throws CommandSyntaxException {
         requireAccess(source);
         ServerPlayer player = source.getPlayerOrException();
@@ -257,9 +274,7 @@ public final class Fly {
 
     void tick(MinecraftServer server) {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            FlightState state = players.get(player.getUUID());
-            if (state != null && (state.gameMode() != player.gameMode()
-                    || !canUse(player.permissions()))) {
+            if (players.containsKey(player.getUUID()) && !canUse(player.permissions())) {
                 disable(player);
             }
         }
