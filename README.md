@@ -1,7 +1,18 @@
 # Server Flying
 
-Fabric mod for **Minecraft 26.4**. Install on the server; vanilla clients supported.
-Requires Java 25+, Fabric Loader 0.20.1+, and Fabric API 0.169.4+26.4.
+Server Flying is a server-side Fabric mod that adds `/fly` to Minecraft. Players can toggle flight, adjust their flight speed, and control fall damage. Vanilla clients can join without installing the mod.
+
+## Supported versions
+
+| Minecraft | Mod version | Source branch | Java | Fabric Loader | Fabric API |
+| --- | --- | --- | --- | --- | --- |
+| 26.4 | `2.0.1+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
+
+## Installation
+
+1. Find your server's Minecraft version in the table and install the listed Java, Fabric Loader, and Fabric API versions.
+2. Download the matching Server Flying JAR from [GitHub Releases](https://github.com/NBWSLeee/Server-Flying/releases) when available. You can also [build the JAR from the matching source branch](#build-from-source).
+3. Put the JAR in the server's `mods/` folder and restart the server.
 
 ## Commands
 
@@ -23,7 +34,14 @@ Flight is available to everyone by default. Each player's toggle is independent.
 Operators need permission level 2+. The settings persist in `config/serverflying.properties`.
 Fall damage is disabled by default while Server Flying grants flight. When enabled, normal fall damage applies after you stop flying even while `/fly` is still enabled. While locked, everyone follows the global value and personal commands are blocked. Unlocking restores saved personal settings.
 
-Build and run regression tests: `./gradlew build`.
-Install `build/libs/server-flying-2.0.1+26.4.jar`.
+## Build from source
 
-Test in a local world: `./gradlew runClient`.
+Check out the branch for the Minecraft version you want to build. For example, use these commands for Minecraft 26.4.
+
+```sh
+git clone --branch 26.4 https://github.com/NBWSLeee/Server-Flying.git
+cd Server-Flying
+./gradlew build
+```
+
+The build runs the server regression tests and writes the mod JAR to `build/libs/`. Use the JAR without the `-sources` suffix. You can also run `./gradlew runClient` to test in a local world.
