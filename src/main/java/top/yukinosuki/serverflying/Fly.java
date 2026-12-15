@@ -215,6 +215,11 @@ public final class Fly {
                 && config.fallDamage(player.getUUID());
     }
 
+    boolean shouldBypassMovementChecks(ServerPlayer player) {
+        return config.bypassMovementChecks() && players.containsKey(player.getUUID())
+                && player.getAbilities().flying;
+    }
+
     private int setOperatorsOnly(CommandSourceStack source, boolean enabled) throws CommandSyntaxException {
         if (!OPERATOR.test(source)) {
             throw OPERATORS_ONLY.create();

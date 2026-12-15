@@ -12,6 +12,7 @@ import java.util.UUID;
 
 final class FlyConfig {
     private static final String OPERATORS_ONLY = "operatorsOnly";
+    private static final String BYPASS_MOVEMENT_CHECKS = "bypassMovementChecks";
     private static final String FALL_DAMAGE = "fallDamage";
     private static final String FORCE_FALL_DAMAGE = "forceFallDamage";
     private static final String PLAYER_FALL_DAMAGE = "fallDamage.";
@@ -25,7 +26,8 @@ final class FlyConfig {
                 properties.load(reader);
             }
             for (String key : properties.stringPropertyNames()) {
-                if (key.equals(OPERATORS_ONLY) || key.equals(FALL_DAMAGE) || key.equals(FORCE_FALL_DAMAGE)
+                if (key.equals(OPERATORS_ONLY) || key.equals(BYPASS_MOVEMENT_CHECKS) || key.equals(FALL_DAMAGE)
+                        || key.equals(FORCE_FALL_DAMAGE)
                         || key.startsWith(PLAYER_FALL_DAMAGE)) {
                     String value = properties.getProperty(key).trim();
                     if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) {
@@ -35,10 +37,18 @@ final class FlyConfig {
                 }
             }
         }
+        if (!properties.containsKey(BYPASS_MOVEMENT_CHECKS)) {
+            properties.setProperty(BYPASS_MOVEMENT_CHECKS, "false");
+            save(properties);
+        }
     }
 
     boolean operatorsOnly() {
         return Boolean.parseBoolean(properties.getProperty(OPERATORS_ONLY));
+    }
+
+    boolean bypassMovementChecks() {
+        return Boolean.parseBoolean(properties.getProperty(BYPASS_MOVEMENT_CHECKS));
     }
 
     void setOperatorsOnly(boolean value) throws IOException {
@@ -86,7 +96,7 @@ final class FlyConfig {
         Path temporary = Files.createTempFile(path.toAbsolutePath().getParent(), "serverflying-", ".tmp");
         try {
             try (Writer writer = Files.newBufferedWriter(temporary)) {
-                updated.store(writer, "Server Flying settings (fallDamage is the server-wide default)");
+                updated.store(writer, "Server Flying settings. Enable bypassMovementChecks for high-speed flight.");
             }
             try {
                 Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

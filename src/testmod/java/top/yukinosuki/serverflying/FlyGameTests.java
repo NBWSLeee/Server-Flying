@@ -275,6 +275,12 @@ public class FlyGameTests {
             FlyConfig config = new FlyConfig(path);
             UUID player = UUID.randomUUID();
             helper.assertFalse(config.operatorsOnly(), "Flight must be public by default");
+            helper.assertFalse(config.bypassMovementChecks(), "Movement checks must remain enabled by default");
+            helper.assertTrue(Files.readString(path).contains("bypassMovementChecks=false"),
+                    "The movement check setting must be written to the server config");
+            Files.writeString(path, "bypassMovementChecks=true\n");
+            config = new FlyConfig(path);
+            helper.assertTrue(config.bypassMovementChecks(), "Movement check bypass must be read from the config");
             config.setOperatorsOnly(true);
             config = new FlyConfig(path);
             helper.assertTrue(config.operatorsOnly(), "Operators-only access must survive reload");

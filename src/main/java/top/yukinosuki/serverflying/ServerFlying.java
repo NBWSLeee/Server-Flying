@@ -20,6 +20,10 @@ public class ServerFlying implements ModInitializer {
         return fly != null && fly.takesFallDamage(player);
     }
 
+    public static boolean shouldBypassMovementChecks(ServerPlayer player) {
+        return fly != null && fly.shouldBypassMovementChecks(player);
+    }
+
     public static Abilities.Packed abilitiesForSave(ServerPlayer player, Abilities.Packed abilities) {
         return fly == null ? abilities : fly.abilitiesForSave(player, abilities);
     }
