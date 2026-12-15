@@ -1,18 +1,19 @@
 # Server Flying
 
-Server Flying is a server-side Fabric mod that adds `/fly` to Minecraft. Players can toggle flight, adjust their flight speed, and control fall damage. Vanilla clients can join without installing the mod.
+Server Flying adds `/fly` to Fabric servers. Players can toggle flight, adjust their speed, and control fall damage. Vanilla clients can join and use regular flight. Flying through blocks with `/fly phase` requires Server Flying on both the server and the player's client.
 
 ## Supported versions
 
 | Minecraft | Mod version | Source branch | Java | Fabric Loader | Fabric API |
 | --- | --- | --- | --- | --- | --- |
-| 26.4 | `1.0.0+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
+| 26.4 | `1.1.0+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
 
 ## Installation
 
 1. Find your server's Minecraft version in the table and install the listed Java, Fabric Loader, and Fabric API versions.
-2. Download the matching Server Flying JAR from [GitHub Releases](https://github.com/NBWSLeee/Server-Flying/releases) when available. You can also [build the JAR from the matching source branch](#build-from-source).
+2. Download the matching Server Flying JAR or build it from the matching source branch. [GitHub Releases](https://github.com/NBWSLeee/Server-Flying/releases) · [Build from source](#build-from-source)
 3. Put the JAR in the server's `mods/` folder and restart the server.
+4. Players who want to use `/fly phase` also need the matching Server Flying JAR and Fabric API in their Fabric client's `mods/` folder.
 
 ## Commands
 
@@ -21,20 +22,34 @@ Flight is available to everyone by default. Each player's toggle is independent.
 | Command | Action | Access |
 | --- | --- | --- |
 | `/fly` | Toggle your flight | Players |
-| `/fly <speed>` | Set speed from 0.1–100; `1` = normal | Players with flight enabled |
+| `/fly <speed>` | Set a speed multiplier from `0.1` to `100`, where `1` is vanilla flight speed | Players with flight enabled |
 | `/fly fallDamage [true\|false]` | Toggle or set your fall damage | Players with access to `/fly` |
 | `/fly fallDamage default` | Follow the server's fall damage setting | Players with access to `/fly` |
 | `/fly fallDamage global [true\|false]` | Toggle or set the server default | Operators / console |
 | `/fly fallDamage global <true\|false> force` | Set the global value and lock it for all players | Operators / console |
 | `/fly fallDamage global force <true\|false>` | Lock or unlock the current global value | Operators / console |
+| `/fly phase [true\|false]` | Toggle or set whether you can fly through blocks | Players with access to `/fly` |
+| `/fly phase default` | Follow the server's phasing setting | Players with access to `/fly` |
+| `/fly phase global [true\|false]` | Toggle or set the server default for phasing | Operators / console |
+| `/fly phase global <true\|false> force` | Set the global phasing value and lock it for all players | Operators / console |
+| `/fly phase global force <true\|false>` | Lock or unlock the current global phasing value | Operators / console |
 | `/fly operatorsOnly` | Show the access setting | Operators / console |
 | `/fly operatorsOnly true` | Restrict flight to operators | Operators / console |
 | `/fly operatorsOnly false` | Allow everyone to fly | Operators / console |
 
 If `/fly` was enabled when you logged out, flight resumes at your saved speed when you reconnect, provided you still have permission to use it. Changing game modes preserves `/fly` and its speed while you have permission. Respawning after death clears the mod's flight state and saved speed.
 
-Operators need permission level 2+. The settings persist in `config/serverflying.properties`.
-Fall damage is disabled by default while Server Flying grants flight. When enabled, normal fall damage applies after you stop flying even while `/fly` is still enabled. While locked, everyone follows the global value and personal commands are blocked. Unlocking restores saved personal settings.
+Fall damage is disabled by default while Server Flying grants flight. When enabled, normal fall damage applies after you stop flying even while `/fly` is still enabled.
+
+Phasing is off by default. When enabled, you can fly through blocks while actively flying with `/fly`. Your game mode and its interaction permissions still apply. Block collision resumes when you stop flying.
+
+Operators need permission level 2 or higher to run the administrative commands. A global lock applies its value to every player and blocks personal changes for that setting. Unlocking restores previously saved personal overrides.
+
+## Server configuration
+
+Flight access, fall damage, and phasing settings persist in `config/serverflying.properties`.
+
+If the server pulls players back at high `/fly` speeds, set `bypassMovementChecks=true` in that file and restart the server. This setting defaults to `false` and applies to the vanilla movement speed check only while a player is actively flying with `/fly`.
 
 ## Build from source
 
