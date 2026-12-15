@@ -2,18 +2,27 @@ package top.yukinosuki.serverflying;
 
 import java.io.IOException;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
+import net.fabricmc.fabric.api.attachment.v1.AttachmentSyncPredicate;
+import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Abilities;
+import net.minecraft.world.entity.player.Player;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public class ServerFlying implements ModInitializer {
     static final Logger LOGGER = LoggerFactory.getLogger("Server Flying");
+    static final AttachmentType<Boolean> ACTIVE_PHASE = AttachmentRegistry.<Boolean>builder()
+            .syncWith(ByteBufCodecs.BOOL, AttachmentSyncPredicate.targetOnly())
+            .buildAndRegister(Identifier.fromNamespaceAndPath("serverflying", "active_phase"));
     private static Fly fly;
 
     public static boolean takesFallDamage(ServerPlayer player) {
@@ -22,6 +31,11 @@ public class ServerFlying implements ModInitializer {
 
     public static boolean shouldBypassMovementChecks(ServerPlayer player) {
         return fly != null && fly.shouldBypassMovementChecks(player);
+    }
+
+    public static boolean isPhasing(Player player) {
+        Abilities abilities = player.getAbilities();
+        return abilities.mayfly && abilities.flying && !player.isPassenger() && player.hasAttached(ACTIVE_PHASE);
     }
 
     public static Abilities.Packed abilitiesForSave(ServerPlayer player, Abilities.Packed abilities) {

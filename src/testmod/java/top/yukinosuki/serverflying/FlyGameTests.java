@@ -23,6 +23,9 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ClientboundCommandsPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
+import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerAbilitiesPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.server.MinecraftServer;
@@ -32,11 +35,13 @@ import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.server.players.NameAndId;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.phys.Vec3;
 
 public class FlyGameTests {
     @GameTest
@@ -155,6 +160,114 @@ public class FlyGameTests {
         execute(player, "fly");
         helper.assertFalse(player.getAbilities().mayfly, "Disabling after a mode change must remove mod flight");
         helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f, "Disabling must restore the original speed");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void phaseModeSupportsPersonalAndForcedGlobalSettings(GameTestHelper helper)
+            throws CommandSyntaxException {
+        ServerPlayer alice = player(helper, GameType.SURVIVAL);
+        ServerPlayer bob = player(helper, GameType.SURVIVAL);
+        ServerPlayer charlie = player(helper, GameType.SURVIVAL);
+        MinecraftServer server = helper.getLevel().getServer();
+        CommandSourceStack console = server.createCommandSourceStack();
+        execute(alice, "fly");
+        execute(bob, "fly");
+        execute(charlie, "fly");
+
+        try {
+            execute(alice, "fly phase true");
+            execute(bob, "fly phase false");
+            helper.assertTrue(ServerFlying.isPhasing(alice), "A personal phase setting must apply while flying");
+            helper.assertFalse(ServerFlying.isPhasing(bob), "A personal setting must not affect another player");
+            helper.assertFalse(alice.isCreative() || alice.isSpectator(),
+                    "Phase mode must keep the player's normal game mode");
+            helper.assertTrue(alice.getAbilities().mayBuild, "Phase mode must preserve normal build permissions");
+            rejects(helper, alice.createCommandSourceStack(), "fly phase global true");
+
+            execute(console, "fly phase global true");
+            helper.assertTrue(ServerFlying.isPhasing(alice) && ServerFlying.isPhasing(charlie),
+                    "The global setting must apply to players without personal overrides");
+            helper.assertFalse(ServerFlying.isPhasing(bob), "An unlocked global setting must respect personal overrides");
+
+            execute(console, "fly phase global false force");
+            helper.assertFalse(ServerFlying.isPhasing(alice) || ServerFlying.isPhasing(bob)
+                            || ServerFlying.isPhasing(charlie),
+                    "A forced global setting must apply to every player immediately");
+            rejects(helper, alice.createCommandSourceStack(), "fly phase true");
+
+            execute(console, "fly phase global force false");
+            helper.assertTrue(ServerFlying.isPhasing(alice), "Unlocking must restore Alice's saved personal setting");
+            helper.assertFalse(ServerFlying.isPhasing(bob), "Unlocking must restore Bob's saved personal setting");
+            helper.assertFalse(ServerFlying.isPhasing(charlie), "Unlocking must restore Charlie's global setting");
+
+            execute(console, "fly phase global true");
+            execute(console, "fly phase global force true");
+            helper.assertTrue(ServerFlying.isPhasing(alice) && ServerFlying.isPhasing(bob)
+                            && ServerFlying.isPhasing(charlie),
+                    "Locking the enabled global setting must phase all players");
+            rejects(helper, bob.createCommandSourceStack(), "fly phase default");
+        } finally {
+            execute(console, "fly phase global false force");
+            execute(console, "fly phase global force false");
+            execute(alice, "fly phase default");
+            execute(bob, "fly phase default");
+            execute(charlie, "fly phase default");
+            execute(alice, "fly");
+            execute(bob, "fly");
+            execute(charlie, "fly");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void phaseModeAllowsWallMovementOnlyDuringFlight(GameTestHelper helper) throws CommandSyntaxException {
+        Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        EmbeddedChannel channel = new EmbeddedChannel(connection);
+        ServerPlayer player = join(helper, new GameProfile(UUID.randomUUID(), "FlyTest"), Optional.empty(), connection);
+        player.setGameMode(GameType.SURVIVAL);
+        helper.setBlock(2, 1, 1, Blocks.STONE);
+        helper.setBlock(2, 2, 1, Blocks.STONE);
+        Vec3 start = helper.absoluteVec(new Vec3(1.5, 1, 1.5));
+        Vec3 insideWall = helper.absoluteVec(new Vec3(2.5, 1, 1.5));
+
+        try {
+            execute(player, "fly phase true");
+            player.setPos(start);
+            player.move(MoverType.PLAYER, insideWall.subtract(start));
+            helper.assertTrue(player.position().distanceToSqr(insideWall) > 0.01,
+                    "The wall must block movement without flight");
+
+            execute(player, "fly");
+            player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+            player.connection.teleport(start.x, start.y, start.z, 0, 0);
+            player.connection.resetPosition();
+            channel.runPendingTasks();
+            ClientboundPlayerPositionPacket teleport = null;
+            for (Object packet = channel.readOutbound(); packet != null; packet = channel.readOutbound()) {
+                if (packet instanceof ClientboundPlayerPositionPacket position) {
+                    teleport = position;
+                }
+            }
+            helper.assertTrue(teleport != null, "The server must send a position packet before the movement test");
+            player.connection.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(
+                    teleport.id(), start.x, start.y, start.z, 0, 0));
+            player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(insideWall, false, false));
+            helper.assertTrue(player.position().distanceToSqr(insideWall) < 0.01,
+                    "With phase enabled, the server must accept movement into the stone wall");
+            helper.assertFalse(player.isInWall(), "Phasing must suppress damage from suffocating in the wall");
+
+            player.connection.handlePlayerAbilities(new ServerboundPlayerAbilitiesPacket(new Abilities()));
+            helper.assertFalse(ServerFlying.isPhasing(player), "Ending active flight must restore collision");
+            player.setPos(start);
+            player.move(MoverType.PLAYER, insideWall.subtract(start));
+            helper.assertTrue(player.position().distanceToSqr(insideWall) > 0.01,
+                    "The wall must block movement after the player stops flying");
+            execute(player, "fly");
+            helper.assertFalse(player.hasAttached(ServerFlying.ACTIVE_PHASE), "Disabling flight must clear phase sync");
+        } finally {
+            execute(player, "fly phase default");
+        }
         helper.succeed();
     }
 
@@ -285,15 +398,24 @@ public class FlyGameTests {
             config = new FlyConfig(path);
             helper.assertTrue(config.operatorsOnly(), "Operators-only access must survive reload");
             helper.assertFalse(config.fallDamage(player), "Old settings files must preserve default fall immunity");
+            helper.assertFalse(config.phase(player), "Phase mode must be disabled by default");
+            config.setPlayerPhase(player, true);
+            helper.assertTrue(new FlyConfig(path).phase(player), "Personal phase settings must persist");
             config.setPlayerFallDamage(player, false);
             config.setGlobalFallDamage(true, true);
+            config.setGlobalPhase(false, true);
             config.setOperatorsOnly(false);
             config = new FlyConfig(path);
             helper.assertFalse(config.operatorsOnly(), "Public access must survive reload");
             helper.assertTrue(config.forceFallDamage() && config.fallDamage(player), "The global lock must survive reload");
+            helper.assertTrue(config.forcePhase() && !config.phase(player), "The forced global phase value must survive reload");
             config.setGlobalFallDamage(true, false);
+            config.setGlobalPhase(false, false);
+            helper.assertTrue(new FlyConfig(path).phase(player), "Unlocking must restore saved personal phase settings");
             helper.assertFalse(new FlyConfig(path).fallDamage(player), "A saved personal override must survive the lock");
             config.setPlayerFallDamage(player, null);
+            config.setPlayerPhase(player, null);
+            helper.assertFalse(new FlyConfig(path).phase(player), "Clearing a phase override must restore the global value");
             helper.assertTrue(new FlyConfig(path).fallDamage(player), "Clearing an override must restore the global default");
         } finally {
             Files.deleteIfExists(path);
@@ -325,12 +447,17 @@ public class FlyGameTests {
     }
 
     private static ServerPlayer join(GameTestHelper helper, GameProfile profile, Optional<CompoundTag> data) {
+        Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        new EmbeddedChannel(connection);
+        return join(helper, profile, data, connection);
+    }
+
+    private static ServerPlayer join(GameTestHelper helper, GameProfile profile, Optional<CompoundTag> data,
+            Connection connection) {
         MinecraftServer server = helper.getLevel().getServer();
         CommonListenerCookie cookie = CommonListenerCookie.createInitial(profile, false);
         ServerPlayer player = new ServerPlayer(server, helper.getLevel(), profile, cookie.clientInformation());
         data.ifPresent(tag -> player.load(TagValueInput.create(ProblemReporter.DISCARDING, server.registryAccess(), tag)));
-        Connection connection = new Connection(PacketFlow.SERVERBOUND);
-        new EmbeddedChannel(connection);
         server.getPlayerList().placeNewPlayer(connection, player, cookie);
         cleanup(helper, player);
         return player;

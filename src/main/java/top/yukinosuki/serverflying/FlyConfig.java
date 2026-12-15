@@ -15,7 +15,10 @@ final class FlyConfig {
     private static final String BYPASS_MOVEMENT_CHECKS = "bypassMovementChecks";
     private static final String FALL_DAMAGE = "fallDamage";
     private static final String FORCE_FALL_DAMAGE = "forceFallDamage";
+    private static final String PHASE = "phase";
+    private static final String FORCE_PHASE = "forcePhase";
     private static final String PLAYER_FALL_DAMAGE = "fallDamage.";
+    private static final String PLAYER_PHASE = "phase.";
     private final Path path;
     private Properties properties = new Properties();
 
@@ -27,8 +30,8 @@ final class FlyConfig {
             }
             for (String key : properties.stringPropertyNames()) {
                 if (key.equals(OPERATORS_ONLY) || key.equals(BYPASS_MOVEMENT_CHECKS) || key.equals(FALL_DAMAGE)
-                        || key.equals(FORCE_FALL_DAMAGE)
-                        || key.startsWith(PLAYER_FALL_DAMAGE)) {
+                        || key.equals(FORCE_FALL_DAMAGE) || key.equals(PHASE) || key.equals(FORCE_PHASE)
+                        || key.startsWith(PLAYER_FALL_DAMAGE) || key.startsWith(PLAYER_PHASE)) {
                     String value = properties.getProperty(key).trim();
                     if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) {
                         throw new IOException(key + " must be true or false in " + path);
@@ -63,6 +66,19 @@ final class FlyConfig {
         return Boolean.parseBoolean(properties.getProperty(FORCE_FALL_DAMAGE));
     }
 
+    boolean globalPhase() {
+        return Boolean.parseBoolean(properties.getProperty(PHASE));
+    }
+
+    boolean forcePhase() {
+        return Boolean.parseBoolean(properties.getProperty(FORCE_PHASE));
+    }
+
+    boolean phase(UUID player) {
+        String override = properties.getProperty(PLAYER_PHASE + player);
+        return forcePhase() || override == null ? globalPhase() : Boolean.parseBoolean(override);
+    }
+
     boolean fallDamage(UUID player) {
         String override = properties.getProperty(PLAYER_FALL_DAMAGE + player);
         return forceFallDamage() || override == null ? globalFallDamage() : Boolean.parseBoolean(override);
@@ -76,8 +92,20 @@ final class FlyConfig {
         save(updated);
     }
 
+    void setGlobalPhase(boolean enabled, boolean forced) throws IOException {
+        Properties updated = new Properties();
+        updated.putAll(properties);
+        updated.setProperty(PHASE, Boolean.toString(enabled));
+        updated.setProperty(FORCE_PHASE, Boolean.toString(forced));
+        save(updated);
+    }
+
     void setPlayerFallDamage(UUID player, Boolean enabled) throws IOException {
         save(PLAYER_FALL_DAMAGE + player, enabled);
+    }
+
+    void setPlayerPhase(UUID player, Boolean enabled) throws IOException {
+        save(PLAYER_PHASE + player, enabled);
     }
 
     private void save(String key, Boolean value) throws IOException {

@@ -33,9 +33,11 @@ public final class Fly {
     private static final SimpleCommandExceptionType NOT_ENABLED = new SimpleCommandExceptionType(
             Component.literal("Enable flight with /fly before setting its speed."));
     private static final SimpleCommandExceptionType SAVE_FAILED = new SimpleCommandExceptionType(
-            Component.literal("Could not save fall damage settings. Check the server log."));
+            Component.literal("Could not save Server Flying settings. Check the server log."));
     private static final SimpleCommandExceptionType FALL_DAMAGE_LOCKED = new SimpleCommandExceptionType(
             Component.literal("The server has locked Server Flying fall damage for all players."));
+    private static final SimpleCommandExceptionType PHASE_LOCKED = new SimpleCommandExceptionType(
+            Component.literal("The server has locked Server Flying phase mode for all players."));
     private static final PermissionProviderCheck<CommandSourceStack> OPERATOR = new PermissionProviderCheck<>(
             CommandPermissionLevels.LEVEL_GAMEMASTERS);
     private static final AttachmentType<Float> SAVED_FLIGHT_SPEED = AttachmentRegistry.createPersistent(
@@ -56,6 +58,7 @@ public final class Fly {
                         .executes(context -> setFlySpeed(context.getSource(),
                                 FloatArgument.getFloat(context, "speed"))))
                 .then(fallDamageCommand())
+                .then(phaseCommand())
                 .then(Commands.literal("operatorsOnly")
                         .requires(OPERATOR)
                         .executes(context -> {
@@ -92,6 +95,32 @@ public final class Fly {
                                 .then(Commands.argument("locked", BooleanArgument.bool())
                                         .executes(context -> setGlobalFallDamage(context.getSource(),
                                                 config.globalFallDamage(), BooleanArgument.getBool(context, "locked"))))));
+    }
+
+    private LiteralArgumentBuilder<CommandSourceStack> phaseCommand() {
+        return Commands.literal("phase")
+                .executes(context -> {
+                    CommandSourceStack source = context.getSource();
+                    return setPlayerPhase(source, !config.phase(source.getPlayerOrException().getUUID()));
+                })
+                .then(Commands.argument("enabled", BooleanArgument.bool())
+                        .executes(context -> setPlayerPhase(context.getSource(),
+                                BooleanArgument.getBool(context, "enabled"))))
+                .then(Commands.literal("default")
+                        .executes(context -> setPlayerPhase(context.getSource(), null)))
+                .then(Commands.literal("global").requires(OPERATOR)
+                        .executes(context -> setGlobalPhase(context.getSource(),
+                                !config.globalPhase(), config.forcePhase()))
+                        .then(Commands.argument("enabled", BooleanArgument.bool())
+                                .executes(context -> setGlobalPhase(context.getSource(),
+                                        BooleanArgument.getBool(context, "enabled"), config.forcePhase()))
+                                .then(Commands.literal("force")
+                                        .executes(context -> setGlobalPhase(context.getSource(),
+                                                BooleanArgument.getBool(context, "enabled"), true))))
+                        .then(Commands.literal("force")
+                                .then(Commands.argument("locked", BooleanArgument.bool())
+                                        .executes(context -> setGlobalPhase(context.getSource(),
+                                                config.globalPhase(), BooleanArgument.getBool(context, "locked"))))));
     }
 
     private boolean canUse(PermissionSet permissions) {
@@ -138,6 +167,7 @@ public final class Fly {
         abilities.flying = true;
         abilities.setFlyingSpeed(speed);
         player.resetFallDistance();
+        refreshPhase(player);
         player.onUpdateAbilities();
     }
 
@@ -156,6 +186,7 @@ public final class Fly {
         abilities.mayfly = true;
         abilities.flying = wasFlying || player.isSpectator();
         abilities.setFlyingSpeed(player.getAttachedOrThrow(SAVED_FLIGHT_SPEED));
+        refreshPhase(player);
     }
 
     private int setFlySpeed(CommandSourceStack source, float speed) throws CommandSyntaxException {
@@ -208,6 +239,45 @@ public final class Fly {
         return 1;
     }
 
+    private int setPlayerPhase(CommandSourceStack source, Boolean enabled) throws CommandSyntaxException {
+        requireAccess(source);
+        if (config.forcePhase()) {
+            throw PHASE_LOCKED.create();
+        }
+        ServerPlayer player = source.getPlayerOrException();
+        try {
+            config.setPlayerPhase(player.getUUID(), enabled);
+        } catch (IOException exception) {
+            ServerFlying.LOGGER.error("Could not save Server Flying phase setting for {}", player.getUUID(), exception);
+            throw SAVE_FAILED.create();
+        }
+        refreshPhase(player);
+        String state = config.phase(player.getUUID()) ? "enabled" : "disabled";
+        source.sendSuccess(() -> Component.literal("Your Server Flying phase mode is " + state
+                + (enabled == null ? " (following the server setting)." : ".")), false);
+        return 1;
+    }
+
+    private int setGlobalPhase(CommandSourceStack source, boolean enabled, boolean forced)
+            throws CommandSyntaxException {
+        if (!OPERATOR.test(source)) {
+            throw OPERATORS_ONLY.create();
+        }
+        try {
+            config.setGlobalPhase(enabled, forced);
+        } catch (IOException exception) {
+            ServerFlying.LOGGER.error("Could not save the global Server Flying phase setting", exception);
+            throw SAVE_FAILED.create();
+        }
+        for (ServerPlayer player : source.getServer().getPlayerList().getPlayers()) {
+            refreshPhase(player);
+        }
+        source.sendSuccess(() -> Component.literal("Global Server Flying phase mode is "
+                + (enabled ? "enabled" : "disabled")
+                + (forced ? " (locked for all players)." : " (players can override it).")), true);
+        return 1;
+    }
+
     boolean takesFallDamage(ServerPlayer player) {
         FlightState state = players.get(player.getUUID());
         return state != null && !state.allowedBefore() && state.gameMode() == player.gameMode()
@@ -218,6 +288,14 @@ public final class Fly {
     boolean shouldBypassMovementChecks(ServerPlayer player) {
         return config.bypassMovementChecks() && players.containsKey(player.getUUID())
                 && player.getAbilities().flying;
+    }
+
+    private void refreshPhase(ServerPlayer player) {
+        UUID id = player.getUUID();
+        boolean enabled = players.containsKey(id) && canUse(player.permissions()) && config.phase(id);
+        if (enabled != player.hasAttached(ServerFlying.ACTIVE_PHASE)) {
+            player.setAttached(ServerFlying.ACTIVE_PHASE, enabled ? Boolean.TRUE : null);
+        }
     }
 
     private int setOperatorsOnly(CommandSourceStack source, boolean enabled) throws CommandSyntaxException {
@@ -256,6 +334,7 @@ public final class Fly {
 
     private void clearAbilities(ServerPlayer player) {
         FlightState previous = players.remove(player.getUUID());
+        refreshPhase(player);
         if (previous == null) {
             return;
         }
