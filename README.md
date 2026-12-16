@@ -70,6 +70,14 @@ cd Server-Flying
 
 The build runs the server regression tests and writes the mod JAR to `build/libs/`. Use the JAR without the `-sources` suffix. You can also run `./gradlew runClient` to test in a local world.
 
+## Publishing releases
+
+Open **Actions → Publish release → Run workflow** on `master`. Choose the Minecraft source branch and optionally enter Markdown release notes. The workflow reads `mod_version` from that branch, runs the build and GameTests, tags the tested commit with the version before the `+` suffix, publishes the JAR on GitHub, and sends the release to Telegram.
+
+To send an existing release, open **Actions → Resend releases to Telegram → Run workflow** on `master`. Enter a tag such as `1.2.0` for one release, or leave it blank to send all published releases from oldest to newest. Each run sends the selected releases again.
+
+Both workflows use the repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Separate multiple channel IDs with commas, semicolons, or line breaks. The bot needs permission to post in each channel.
+
 ## License
 
 Copyright 2026 MicroMoon (NBWSLeee)

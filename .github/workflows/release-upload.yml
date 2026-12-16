@@ -1,8 +1,17 @@
 name: Send release to Telegram
 
 on:
-  release:
-    types: [published]
+  workflow_call:
+    inputs:
+      release_tag:
+        description: Release tag or an empty string for all published releases
+        required: true
+        type: string
+    secrets:
+      TELEGRAM_BOT_TOKEN:
+        required: true
+      TELEGRAM_CHAT_ID:
+        required: true
 
 permissions:
   contents: read
@@ -10,17 +19,17 @@ permissions:
 jobs:
   telegram:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
     steps:
-      - name: Announce release and upload JARs
+      - name: Send release notes and JARs
         shell: bash
         run: |
           set -euo pipefail
-
           if [[ -z "$TELEGRAM_BOT_TOKEN" || -z "$TELEGRAM_CHAT_ID" ]]; then
             echo 'Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in the repository Actions secrets.' >&2
             exit 1
@@ -35,75 +44,83 @@ jobs:
             seen_chat_ids["$chat_id"]=1
             chat_ids+=("$chat_id")
           done < <(printf '%s\n' "$TELEGRAM_CHAT_ID" | tr ',;' '\012')
-
           if (( ${#chat_ids[@]} == 0 )); then
             echo 'TELEGRAM_CHAT_ID must contain at least one channel ID.' >&2
             exit 1
           fi
 
-          asset_dir="$(mktemp -d)"
-          trap 'rm -rf -- "$asset_dir"' EXIT
-
-          gh release download "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --dir "$asset_dir" \
-            --pattern 'server-flying-*.jar'
-
-          jar_files=()
-          for jar in "$asset_dir"/server-flying-*.jar; do
-            [[ -f "$jar" ]] || continue
-            filename="${jar##*/}"
-            case "$filename" in
-              *-sources.jar|*-javadoc.jar) continue ;;
-            esac
-            if [[ ! "$filename" =~ ^server-flying-[A-Za-z0-9.+_-]+\.jar$ ]]; then
-              echo "Unexpected release asset filename: $filename" >&2
-              exit 1
-            fi
-            jar_files+=("$jar")
-          done
-
-          if (( ${#jar_files[@]} == 0 )); then
-            echo 'The release must include a server-flying JAR.' >&2
+          releases_api="repos/$GITHUB_REPOSITORY/releases"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            encoded_tag="$(jq -nr --arg tag "$RELEASE_TAG" '$tag | @uri')"
+            releases="$(gh api "$releases_api/tags/$encoded_tag" | jq -c 'select(.draft == false)')"
+          else
+            releases="$(gh api --paginate "$releases_api?per_page=100" |
+              jq -sc '[.[][] | select(.draft == false)] | sort_by(.published_at)[]')"
+          fi
+          if [[ -z "$releases" ]]; then
+            echo 'No matching published release found.' >&2
             exit 1
           fi
 
+          asset_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$asset_dir"' EXIT
           telegram_url="https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}"
 
-          telegram_json() {
+          telegram() {
             local method="$1"
-            local payload="$2"
-            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 60 \
-              --header 'Content-Type: application/json' \
-              --data "$payload" \
-              "$telegram_url/$method" |
-              jq --exit-status '.ok == true' >/dev/null
+            shift
+            curl --silent --show-error --connect-timeout 10 --max-time 120 \
+              "$telegram_url/$method" "$@" |
+              jq -e 'if .ok then true else error(.description // "Telegram request failed") end' >/dev/null
           }
 
-          release_name="$(jq -r '.release.name // empty' "$GITHUB_EVENT_PATH")"
-          release_url="$(jq -r '.release.html_url' "$GITHUB_EVENT_PATH")"
-          release_body="$(jq -r '.release.body // empty' "$GITHUB_EVENT_PATH")"
-
-          for chat_id in "${chat_ids[@]}"; do
-            release_message="$(jq -n \
-              --arg chat_id "$chat_id" \
-              --arg name "$release_name" \
-              --arg tag "$GITHUB_REF_NAME" \
-              --arg url "$release_url" \
-              --arg body "$release_body" \
-              '{chat_id: $chat_id,
-                text: ((if $name == "" then "Server Flying " + $tag else $name end)
-                  + "\n\n" + $url
-                  + (if $body == "" then "" else "\n\n" + ($body[:1500] + (if ($body | length) > 1500 then "…" else "" end)) end)),
-                link_preview_options: {is_disabled: true}}')"
-
-            telegram_json sendMessage "$release_message"
-
-            for jar in "${jar_files[@]}"; do
-              curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 120 \
-                --form-string "chat_id=$chat_id" \
-                --form "document=@$jar;type=application/java-archive" \
-                "$telegram_url/sendDocument" |
-                jq --exit-status '.ok == true' >/dev/null
+          failed=0
+          while IFS= read -r release; do
+            tag="$(jq -r '.tag_name' <<< "$release")"
+            printf 'Sending release %s\n' "$tag"
+            release_dir="$(mktemp -d "$asset_dir/release.XXXXXX")"
+            if ! gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
+              --dir "$release_dir" --pattern 'server-flying-*.jar'; then
+              failed=1
+              continue
+            fi
+            jars=()
+            for jar in "$release_dir"/server-flying-*.jar; do
+              [[ -f "$jar" ]] || continue
+              filename="${jar##*/}"
+              case "$filename" in
+                *-sources.jar|*-javadoc.jar) continue ;;
+              esac
+              if [[ "$filename" =~ ^server-flying-[A-Za-z0-9.+_-]+\.jar$ ]]; then
+                jars+=("$jar")
+              fi
             done
-          done
+            if (( ${#jars[@]} == 0 )); then
+              echo "Release $tag has no Server Flying JAR." >&2
+              failed=1
+              continue
+            fi
+
+            for chat_id in "${chat_ids[@]}"; do
+              announcement="$(jq -c --arg chat_id "$chat_id" '{
+                chat_id: $chat_id,
+                text: ([
+                  (if (.name // "") == "" then "Server Flying " + .tag_name else .name end),
+                  .html_url,
+                  ((.body // "") | if length > 1500 then .[:1500] + "…" else . end)
+                ] | map(select(. != "")) | join("\n\n")),
+                link_preview_options: {is_disabled: true}
+              }' <<< "$release")"
+              if ! telegram sendMessage --json "$announcement"; then
+                failed=1
+                continue
+              fi
+              for jar in "${jars[@]}"; do
+                if ! telegram sendDocument --form-string "chat_id=$chat_id" \
+                  --form "document=@$jar;type=application/java-archive"; then
+                  failed=1
+                fi
+              done
+            done
+          done <<< "$releases"
+          exit "$failed"
