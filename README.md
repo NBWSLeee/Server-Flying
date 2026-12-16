@@ -1,19 +1,19 @@
 # Server Flying
 
-Server Flying adds `/fly` to Fabric servers. Players can toggle flight, adjust their speed, and control fall damage. Vanilla clients can join and use regular flight. Flying through blocks with `/fly phase` requires Server Flying on both the server and the player's client.
+Server Flying adds `/fly` to Fabric servers. Players can toggle flight, adjust their speed, and control fall damage. Vanilla clients can join and use regular flight. Flying through blocks with `/fly phase` and stopping without drift with `/fly instantStop` require Server Flying on both the server and the player's client.
 
 ## Supported versions
 
 | Minecraft | Mod version | Source branch | Java | Fabric Loader | Fabric API |
 | --- | --- | --- | --- | --- | --- |
-| 26.4 | `1.1.0+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
+| 26.4 | `1.2.0+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
 
 ## Installation
 
 1. Find your server's Minecraft version in the table and install the listed Java, Fabric Loader, and Fabric API versions.
 2. Download the matching Server Flying JAR or build it from the matching source branch. [GitHub Releases](https://github.com/NBWSLeee/Server-Flying/releases) · [Build from source](#build-from-source)
 3. Put the JAR in the server's `mods/` folder and restart the server.
-4. Players who want to use `/fly phase` also need the matching Server Flying JAR and Fabric API in their Fabric client's `mods/` folder.
+4. Players who want to use `/fly phase` or `/fly instantStop` also need the matching Server Flying JAR and Fabric API in their Fabric client's `mods/` folder.
 
 ## Commands
 
@@ -33,6 +33,11 @@ Flight is available to everyone by default. Each player's toggle is independent.
 | `/fly phase global [true\|false]` | Toggle or set the server default for phasing | Operators / console |
 | `/fly phase global <true\|false> force` | Set the global phasing value and lock it for all players | Operators / console |
 | `/fly phase global force <true\|false>` | Lock or unlock the current global phasing value | Operators / console |
+| `/fly instantStop [true\|false]` | Toggle or set instant stop for yourself | Players with access to `/fly` |
+| `/fly instantStop default` | Follow the server's instant stop setting | Players with access to `/fly` |
+| `/fly instantStop global [true\|false]` | Toggle or set the server default for instant stop | Operators / console |
+| `/fly instantStop global <true\|false> force` | Set the global instant stop value and lock it for all players | Operators / console |
+| `/fly instantStop global force <true\|false>` | Lock or unlock the current global instant stop value | Operators / console |
 | `/fly operatorsOnly` | Show the access setting | Operators / console |
 | `/fly operatorsOnly true` | Restrict flight to operators | Operators / console |
 | `/fly operatorsOnly false` | Allow everyone to fly | Operators / console |
@@ -43,11 +48,13 @@ Fall damage is disabled by default while Server Flying grants flight. When enabl
 
 Phasing is off by default. When enabled, you can fly through blocks while actively flying with `/fly`. Your game mode and its interaction permissions still apply. Block collision resumes when you stop flying.
 
+Instant stop is off by default. While flying with `/fly`, releasing the direction keys stops horizontal drift immediately. Releasing the ascend or descend key stops vertical drift independently.
+
 Operators need permission level 2 or higher to run the administrative commands. A global lock applies its value to every player and blocks personal changes for that setting. Unlocking restores previously saved personal overrides.
 
 ## Server configuration
 
-Flight access, fall damage, and phasing settings persist in `config/serverflying.properties`.
+Flight access, fall damage, phasing, and instant stop settings persist in `config/serverflying.properties`.
 
 If the server pulls players back at high `/fly` speeds, set `bypassMovementChecks=true` in that file and restart the server. This setting defaults to `false` and applies to the vanilla movement speed check only while a player is actively flying with `/fly`.
 
