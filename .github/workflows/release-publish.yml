@@ -1,4 +1,4 @@
-name: Publish release
+name: Release / Publish
 
 on:
   workflow_dispatch:
@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish-release
+  group: release-publish
   cancel-in-progress: false
 
 jobs:
@@ -48,7 +48,7 @@ jobs:
           fi
           tag="${version%%+*}"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $tag already exists. Bump mod_version to publish a new release, or use Resend releases to Telegram." >&2
+            echo "Release $tag already exists. Bump mod_version to publish a new release, or use Release / Send to Telegram." >&2
             exit 1
           fi
           printf 'version=%s\ntag=%s\ncommit=%s\n' "$version" "$tag" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -105,7 +105,7 @@ jobs:
 
   telegram:
     needs: [build, publish]
-    uses: ./.github/workflows/release-upload.yml
+    uses: ./.github/workflows/release-telegram.yml
     with:
       release_tag: ${{ needs.build.outputs.tag }}
     secrets:

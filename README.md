@@ -72,9 +72,9 @@ The build runs the server regression tests and writes the mod JAR to `build/libs
 
 ## Publishing releases
 
-Open **Actions → Publish release → Run workflow** on `master`. Choose the Minecraft source branch and optionally enter Markdown release notes. The workflow reads `mod_version` from that branch, runs the build and GameTests, tags the tested commit with the version before the `+` suffix, publishes the JAR on GitHub, and sends the release to Telegram.
+Open **Actions → Release / Publish → Run workflow** on `master`. Choose the Minecraft source branch and optionally enter Markdown release notes. The workflow reads `mod_version` from that branch, runs the build and GameTests, tags the tested commit with the version before the `+` suffix, publishes the JAR on GitHub, and sends the release to Telegram. [Open the publish workflow](https://github.com/NBWSLeee/Server-Flying/actions/workflows/release-publish.yml)
 
-To send an existing release, open **Actions → Resend releases to Telegram → Run workflow** on `master`. Enter a tag such as `1.2.0` for one release, or leave it blank to send all published releases from oldest to newest. Each run sends the selected releases again.
+To send an existing release, open **Actions → Release / Send to Telegram → Run workflow** on `master`. Enter a tag such as `1.2.0` for one release, or leave it blank to send all published releases from oldest to newest. Each run sends the selected releases again. [Open the Telegram workflow](https://github.com/NBWSLeee/Server-Flying/actions/workflows/release-telegram.yml)
 
 Both workflows use the repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Separate multiple channel IDs with commas, semicolons, or line breaks. The bot needs permission to post in each channel.
 
