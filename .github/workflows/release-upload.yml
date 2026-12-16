@@ -26,6 +26,21 @@ jobs:
             exit 1
           fi
 
+          chat_ids=()
+          declare -A seen_chat_ids=()
+          while IFS= read -r chat_id; do
+            chat_id="${chat_id#"${chat_id%%[![:space:]]*}"}"
+            chat_id="${chat_id%"${chat_id##*[![:space:]]}"}"
+            [[ -n "$chat_id" && -z "${seen_chat_ids[$chat_id]+x}" ]] || continue
+            seen_chat_ids["$chat_id"]=1
+            chat_ids+=("$chat_id")
+          done < <(printf '%s\n' "$TELEGRAM_CHAT_ID" | tr ',;' '\012')
+
+          if (( ${#chat_ids[@]} == 0 )); then
+            echo 'TELEGRAM_CHAT_ID must contain at least one channel ID.' >&2
+            exit 1
+          fi
+
           asset_dir="$(mktemp -d)"
           trap 'rm -rf -- "$asset_dir"' EXIT
 
@@ -65,24 +80,30 @@ jobs:
               jq --exit-status '.ok == true' >/dev/null
           }
 
-          release_message="$(jq -n \
-            --arg chat_id "$TELEGRAM_CHAT_ID" \
-            --arg name "$(jq -r '.release.name // empty' "$GITHUB_EVENT_PATH")" \
-            --arg tag "$GITHUB_REF_NAME" \
-            --arg url "$(jq -r '.release.html_url' "$GITHUB_EVENT_PATH")" \
-            --arg body "$(jq -r '.release.body // empty' "$GITHUB_EVENT_PATH")" \
-            '{chat_id: $chat_id,
-              text: ((if $name == "" then "Server Flying " + $tag else $name end)
-                + "\n\n" + $url
-                + (if $body == "" then "" else "\n\n" + ($body[:1500] + (if ($body | length) > 1500 then "…" else "" end)) end)),
-              link_preview_options: {is_disabled: true}}')"
+          release_name="$(jq -r '.release.name // empty' "$GITHUB_EVENT_PATH")"
+          release_url="$(jq -r '.release.html_url' "$GITHUB_EVENT_PATH")"
+          release_body="$(jq -r '.release.body // empty' "$GITHUB_EVENT_PATH")"
 
-          telegram_json sendMessage "$release_message"
+          for chat_id in "${chat_ids[@]}"; do
+            release_message="$(jq -n \
+              --arg chat_id "$chat_id" \
+              --arg name "$release_name" \
+              --arg tag "$GITHUB_REF_NAME" \
+              --arg url "$release_url" \
+              --arg body "$release_body" \
+              '{chat_id: $chat_id,
+                text: ((if $name == "" then "Server Flying " + $tag else $name end)
+                  + "\n\n" + $url
+                  + (if $body == "" then "" else "\n\n" + ($body[:1500] + (if ($body | length) > 1500 then "…" else "" end)) end)),
+                link_preview_options: {is_disabled: true}}')"
 
-          for jar in "${jar_files[@]}"; do
-            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 120 \
-              --form-string "chat_id=$TELEGRAM_CHAT_ID" \
-              --form "document=@$jar;type=application/java-archive" \
-              "$telegram_url/sendDocument" |
-              jq --exit-status '.ok == true' >/dev/null
+            telegram_json sendMessage "$release_message"
+
+            for jar in "${jar_files[@]}"; do
+              curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 120 \
+                --form-string "chat_id=$chat_id" \
+                --form "document=@$jar;type=application/java-archive" \
+                "$telegram_url/sendDocument" |
+                jq --exit-status '.ok == true' >/dev/null
+            done
           done
