@@ -62,3 +62,9 @@ cd Server-Flying
 ```
 
 The build runs the server regression tests and writes the mod JAR to `build/libs/`. Use the JAR without the `-sources` suffix. You can also run `./gradlew runClient` to test in a local world.
+
+## License
+
+Copyright 2026 MicroMoon (NBWSLeee)
+
+See the [Apache License 2.0](LICENSE).
