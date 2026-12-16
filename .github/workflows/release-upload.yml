@@ -1,0 +1,88 @@
+name: Send release to Telegram
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  telegram:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - name: Announce release and upload JARs
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$TELEGRAM_BOT_TOKEN" || -z "$TELEGRAM_CHAT_ID" ]]; then
+            echo 'Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in the repository Actions secrets.' >&2
+            exit 1
+          fi
+
+          asset_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$asset_dir"' EXIT
+
+          gh release download "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --dir "$asset_dir" \
+            --pattern 'server-flying-*.jar'
+
+          jar_files=()
+          for jar in "$asset_dir"/server-flying-*.jar; do
+            [[ -f "$jar" ]] || continue
+            filename="${jar##*/}"
+            case "$filename" in
+              *-sources.jar|*-javadoc.jar) continue ;;
+            esac
+            if [[ ! "$filename" =~ ^server-flying-[A-Za-z0-9.+_-]+\.jar$ ]]; then
+              echo "Unexpected release asset filename: $filename" >&2
+              exit 1
+            fi
+            jar_files+=("$jar")
+          done
+
+          if (( ${#jar_files[@]} == 0 )); then
+            echo 'The release must include a server-flying JAR.' >&2
+            exit 1
+          fi
+
+          telegram_url="https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}"
+
+          telegram_json() {
+            local method="$1"
+            local payload="$2"
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 60 \
+              --header 'Content-Type: application/json' \
+              --data "$payload" \
+              "$telegram_url/$method" |
+              jq --exit-status '.ok == true' >/dev/null
+          }
+
+          release_message="$(jq -n \
+            --arg chat_id "$TELEGRAM_CHAT_ID" \
+            --arg name "$(jq -r '.release.name // empty' "$GITHUB_EVENT_PATH")" \
+            --arg tag "$GITHUB_REF_NAME" \
+            --arg url "$(jq -r '.release.html_url' "$GITHUB_EVENT_PATH")" \
+            --arg body "$(jq -r '.release.body // empty' "$GITHUB_EVENT_PATH")" \
+            '{chat_id: $chat_id,
+              text: ((if $name == "" then "Server Flying " + $tag else $name end)
+                + "\n\n" + $url
+                + (if $body == "" then "" else "\n\n" + ($body[:1500] + (if ($body | length) > 1500 then "…" else "" end)) end)),
+              link_preview_options: {is_disabled: true}}')"
+
+          telegram_json sendMessage "$release_message"
+
+          for jar in "${jar_files[@]}"; do
+            curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 120 \
+              --form-string "chat_id=$TELEGRAM_CHAT_ID" \
+              --form "document=@$jar;type=application/java-archive" \
+              "$telegram_url/sendDocument" |
+              jq --exit-status '.ok == true' >/dev/null
+          done
