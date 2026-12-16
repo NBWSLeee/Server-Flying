@@ -42,6 +42,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.Vec3;
+import top.yukinosuki.serverflying.FlyConfig.FlightOption;
 
 public class FlyGameTests {
     @GameTest
@@ -216,6 +217,50 @@ public class FlyGameTests {
             execute(alice, "fly");
             execute(bob, "fly");
             execute(charlie, "fly");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void instantStopFollowsFlightAccessAndGlobalLock(GameTestHelper helper) throws CommandSyntaxException {
+        ServerPlayer player = player(helper, GameType.SURVIVAL);
+        ServerPlayer other = player(helper, GameType.SURVIVAL);
+        CommandSourceStack console = helper.getLevel().getServer().createCommandSourceStack();
+        try {
+            helper.assertFalse(ServerFlying.isInstantStopActive(player), "Instant stop must be off by default");
+            execute(player, "fly instantStop");
+            helper.assertFalse(ServerFlying.isInstantStopActive(player), "Turning on the setting must not grant flight");
+            execute(player, "fly");
+            execute(other, "fly");
+            helper.assertTrue(ServerFlying.isInstantStopActive(player), "Flight must use the saved personal setting");
+            helper.assertFalse(ServerFlying.isInstantStopActive(other), "Other players must keep the global default");
+            rejects(helper, player.createCommandSourceStack(), "fly instantStop global true");
+
+            execute(player, "fly instantStop false");
+            execute(console, "fly instantStop global true");
+            helper.assertFalse(ServerFlying.isInstantStopActive(player), "The personal override must apply while unlocked");
+            helper.assertTrue(ServerFlying.isInstantStopActive(other), "The global default must apply to other players");
+            execute(console, "fly instantStop global force true");
+            helper.assertTrue(ServerFlying.isInstantStopActive(player), "The locked global value must override the player");
+            rejects(helper, player.createCommandSourceStack(), "fly instantStop false");
+            rejects(helper, player.createCommandSourceStack(), "fly instantStop default");
+
+            execute(console, "fly instantStop global false force");
+            helper.assertFalse(ServerFlying.isInstantStopActive(other), "Administrators must also be able to force it off");
+            execute(console, "fly instantStop global true force");
+            execute(console, "fly instantStop global force false");
+            helper.assertFalse(ServerFlying.isInstantStopActive(player), "Unlocking must restore the personal override");
+            execute(player, "fly instantStop default");
+            helper.assertTrue(ServerFlying.isInstantStopActive(player), "Clearing the override must follow the global value");
+
+            player.connection.handlePlayerAbilities(new ServerboundPlayerAbilitiesPacket(new Abilities()));
+            helper.assertFalse(ServerFlying.isInstantStopActive(player), "Stopping active flight must stop applying the setting");
+            execute(player, "fly");
+            helper.assertFalse(player.hasAttached(ServerFlying.ACTIVE_INSTANT_STOP), "Disabling flight must clear client sync");
+        } finally {
+            execute(console, "fly instantStop global false force");
+            execute(console, "fly instantStop global force false");
+            execute(player, "fly instantStop default");
         }
         helper.succeed();
     }
@@ -398,24 +443,31 @@ public class FlyGameTests {
             config = new FlyConfig(path);
             helper.assertTrue(config.operatorsOnly(), "Operators-only access must survive reload");
             helper.assertFalse(config.fallDamage(player), "Old settings files must preserve default fall immunity");
-            helper.assertFalse(config.phase(player), "Phase mode must be disabled by default");
-            config.setPlayerPhase(player, true);
-            helper.assertTrue(new FlyConfig(path).phase(player), "Personal phase settings must persist");
+            helper.assertFalse(config.playerValue(FlightOption.PHASE, player), "Phase mode must be disabled by default");
+            config.setPlayerValue(FlightOption.PHASE, player, true);
+            helper.assertTrue(new FlyConfig(path).playerValue(FlightOption.PHASE, player), "Personal phase settings must persist");
             config.setPlayerFallDamage(player, false);
             config.setGlobalFallDamage(true, true);
-            config.setGlobalPhase(false, true);
+            config.setGlobalValue(FlightOption.PHASE, false, true);
+            config.setPlayerValue(FlightOption.INSTANT_STOP, player, false);
+            config.setGlobalValue(FlightOption.INSTANT_STOP, true, true);
             config.setOperatorsOnly(false);
             config = new FlyConfig(path);
             helper.assertFalse(config.operatorsOnly(), "Public access must survive reload");
             helper.assertTrue(config.forceFallDamage() && config.fallDamage(player), "The global lock must survive reload");
-            helper.assertTrue(config.forcePhase() && !config.phase(player), "The forced global phase value must survive reload");
+            helper.assertTrue(config.isForced(FlightOption.PHASE) && !config.playerValue(FlightOption.PHASE, player), "The forced global phase value must survive reload");
+            helper.assertTrue(config.isForced(FlightOption.INSTANT_STOP)
+                    && config.playerValue(FlightOption.INSTANT_STOP, player), "Instant stop must preserve its lock on reload");
+            config.setGlobalValue(FlightOption.INSTANT_STOP, true, false);
+            helper.assertFalse(new FlyConfig(path).playerValue(FlightOption.INSTANT_STOP, player),
+                    "Unlocking instant stop must restore the saved override after reload");
             config.setGlobalFallDamage(true, false);
-            config.setGlobalPhase(false, false);
-            helper.assertTrue(new FlyConfig(path).phase(player), "Unlocking must restore saved personal phase settings");
+            config.setGlobalValue(FlightOption.PHASE, false, false);
+            helper.assertTrue(new FlyConfig(path).playerValue(FlightOption.PHASE, player), "Unlocking must restore saved personal phase settings");
             helper.assertFalse(new FlyConfig(path).fallDamage(player), "A saved personal override must survive the lock");
             config.setPlayerFallDamage(player, null);
-            config.setPlayerPhase(player, null);
-            helper.assertFalse(new FlyConfig(path).phase(player), "Clearing a phase override must restore the global value");
+            config.setPlayerValue(FlightOption.PHASE, player, null);
+            helper.assertFalse(new FlyConfig(path).playerValue(FlightOption.PHASE, player), "Clearing a phase override must restore the global value");
             helper.assertTrue(new FlyConfig(path).fallDamage(player), "Clearing an override must restore the global default");
         } finally {
             Files.deleteIfExists(path);

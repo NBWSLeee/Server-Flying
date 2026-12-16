@@ -23,6 +23,9 @@ public class ServerFlying implements ModInitializer {
     static final AttachmentType<Boolean> ACTIVE_PHASE = AttachmentRegistry.<Boolean>builder()
             .syncWith(ByteBufCodecs.BOOL, AttachmentSyncPredicate.targetOnly())
             .buildAndRegister(Identifier.fromNamespaceAndPath("serverflying", "active_phase"));
+    static final AttachmentType<Boolean> ACTIVE_INSTANT_STOP = AttachmentRegistry.<Boolean>builder()
+            .syncWith(ByteBufCodecs.BOOL, AttachmentSyncPredicate.targetOnly())
+            .buildAndRegister(Identifier.fromNamespaceAndPath("serverflying", "active_instant_stop"));
     private static Fly fly;
 
     public static boolean takesFallDamage(ServerPlayer player) {
@@ -34,8 +37,16 @@ public class ServerFlying implements ModInitializer {
     }
 
     public static boolean isPhasing(Player player) {
+        return hasFlyingOption(player, ACTIVE_PHASE);
+    }
+
+    public static boolean isInstantStopActive(Player player) {
+        return hasFlyingOption(player, ACTIVE_INSTANT_STOP);
+    }
+
+    private static boolean hasFlyingOption(Player player, AttachmentType<Boolean> attachment) {
         Abilities abilities = player.getAbilities();
-        return abilities.mayfly && abilities.flying && !player.isPassenger() && player.hasAttached(ACTIVE_PHASE);
+        return abilities.mayfly && abilities.flying && !player.isPassenger() && player.hasAttached(attachment);
     }
 
     public static Abilities.Packed abilitiesForSave(ServerPlayer player, Abilities.Packed abilities) {

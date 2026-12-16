@@ -15,10 +15,7 @@ final class FlyConfig {
     private static final String BYPASS_MOVEMENT_CHECKS = "bypassMovementChecks";
     private static final String FALL_DAMAGE = "fallDamage";
     private static final String FORCE_FALL_DAMAGE = "forceFallDamage";
-    private static final String PHASE = "phase";
-    private static final String FORCE_PHASE = "forcePhase";
     private static final String PLAYER_FALL_DAMAGE = "fallDamage.";
-    private static final String PLAYER_PHASE = "phase.";
     private final Path path;
     private Properties properties = new Properties();
 
@@ -30,8 +27,8 @@ final class FlyConfig {
             }
             for (String key : properties.stringPropertyNames()) {
                 if (key.equals(OPERATORS_ONLY) || key.equals(BYPASS_MOVEMENT_CHECKS) || key.equals(FALL_DAMAGE)
-                        || key.equals(FORCE_FALL_DAMAGE) || key.equals(PHASE) || key.equals(FORCE_PHASE)
-                        || key.startsWith(PLAYER_FALL_DAMAGE) || key.startsWith(PLAYER_PHASE)) {
+                        || key.equals(FORCE_FALL_DAMAGE) || key.startsWith(PLAYER_FALL_DAMAGE)
+                        || FlightOption.PHASE.matches(key) || FlightOption.INSTANT_STOP.matches(key)) {
                     String value = properties.getProperty(key).trim();
                     if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) {
                         throw new IOException(key + " must be true or false in " + path);
@@ -66,17 +63,17 @@ final class FlyConfig {
         return Boolean.parseBoolean(properties.getProperty(FORCE_FALL_DAMAGE));
     }
 
-    boolean globalPhase() {
-        return Boolean.parseBoolean(properties.getProperty(PHASE));
+    boolean globalValue(FlightOption option) {
+        return Boolean.parseBoolean(properties.getProperty(option.key));
     }
 
-    boolean forcePhase() {
-        return Boolean.parseBoolean(properties.getProperty(FORCE_PHASE));
+    boolean isForced(FlightOption option) {
+        return Boolean.parseBoolean(properties.getProperty(option.lockKey));
     }
 
-    boolean phase(UUID player) {
-        String override = properties.getProperty(PLAYER_PHASE + player);
-        return forcePhase() || override == null ? globalPhase() : Boolean.parseBoolean(override);
+    boolean playerValue(FlightOption option, UUID player) {
+        String override = properties.getProperty(option.playerKey(player));
+        return isForced(option) || override == null ? globalValue(option) : Boolean.parseBoolean(override);
     }
 
     boolean fallDamage(UUID player) {
@@ -92,11 +89,11 @@ final class FlyConfig {
         save(updated);
     }
 
-    void setGlobalPhase(boolean enabled, boolean forced) throws IOException {
+    void setGlobalValue(FlightOption option, boolean enabled, boolean forced) throws IOException {
         Properties updated = new Properties();
         updated.putAll(properties);
-        updated.setProperty(PHASE, Boolean.toString(enabled));
-        updated.setProperty(FORCE_PHASE, Boolean.toString(forced));
+        updated.setProperty(option.key, Boolean.toString(enabled));
+        updated.setProperty(option.lockKey, Boolean.toString(forced));
         save(updated);
     }
 
@@ -104,8 +101,8 @@ final class FlyConfig {
         save(PLAYER_FALL_DAMAGE + player, enabled);
     }
 
-    void setPlayerPhase(UUID player, Boolean enabled) throws IOException {
-        save(PLAYER_PHASE + player, enabled);
+    void setPlayerValue(FlightOption option, UUID player, Boolean enabled) throws IOException {
+        save(option.playerKey(player), enabled);
     }
 
     private void save(String key, Boolean value) throws IOException {
@@ -134,6 +131,31 @@ final class FlyConfig {
             properties = updated;
         } finally {
             Files.deleteIfExists(temporary);
+        }
+    }
+
+    enum FlightOption {
+        PHASE("phase", "forcePhase", "phase mode"),
+        INSTANT_STOP("instantStop", "forceInstantStop", "instant stop");
+
+        final String key;
+        final String label;
+        private final String lockKey;
+        private final String playerPrefix;
+
+        FlightOption(String key, String lockKey, String label) {
+            this.key = key;
+            this.lockKey = lockKey;
+            this.label = label;
+            this.playerPrefix = key + ".";
+        }
+
+        private boolean matches(String property) {
+            return key.equals(property) || lockKey.equals(property) || property.startsWith(playerPrefix);
+        }
+
+        private String playerKey(UUID player) {
+            return playerPrefix + player;
         }
     }
 }
