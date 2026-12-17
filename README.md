@@ -6,7 +6,7 @@ Server Flying adds `/fly` to Fabric servers. Players can toggle flight, adjust t
 
 | Minecraft | Mod version | Source branch | Java | Fabric Loader | Fabric API |
 | --- | --- | --- | --- | --- | --- |
-| 26.4 | `1.3.0+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
+| 26.4 | `1.4.0+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
 
 ## Installation
 
@@ -19,12 +19,12 @@ Server Flying adds `/fly` to Fabric servers. Players can toggle flight, adjust t
 
 Flight is available to everyone by default. Each player's toggle is independent.
 
-`status`, `maxSpeed`, `dimension`, `safeExit`, and `permissions` are available in development builds for Minecraft 26.4.
-
 | Command | Action | Access |
 | --- | --- | --- |
 | `/fly` | Toggle your flight | Players with flight permission |
 | `/fly status` | Show your flight state, speeds, current dimension, settings, and permissions | Players with access to `/fly` |
+| `/fly language [language]` | Show or set your message language. Use `default` to follow your Minecraft language | Players with access to `/fly` |
+| `/fly language server [language]` | Show or set the console message language. Use `default` to restore English | Operators / console |
 | `/fly <speed>` | Set a speed multiplier from `0.1` up to the server limit, where `1` is vanilla flight speed | Players with flight enabled and speed permission |
 | `/fly maxSpeed [limit]` | Show or set the server speed limit from `0.1` to `100` | Operators / console |
 | `/fly dimension <dimension> [true\|false]` | Show or set whether mod flight is allowed in that dimension | Operators / console |
@@ -50,7 +50,7 @@ Flight is available to everyone by default. Each player's toggle is independent.
 | `/fly safeExit global force <true\|false>` | Lock or unlock the current global safe phase exit value | Operators / console |
 | `/fly permissions <fly\|speed\|phase> operatorsOnly [true\|false]` | Show or set the operator-only rule for one feature | Operators / console |
 
-If `/fly` was enabled when you logged out, flight resumes when you reconnect if you have permission and the current dimension allows it. Changing game modes preserves `/fly` and its speed while you have permission. Respawning after death clears the mod's flight state and saved speed.
+If `/fly` was enabled when you logged out, flight resumes when you reconnect if you have permission and the current dimension allows it. Changing game modes preserves `/fly` and its speed while you have permission. Death preserves your `/fly` toggle and saved speed. After respawning, double-tap Jump to take off again in a dimension that allows flight.
 
 The speed limit applies immediately to online players and also applies when restoring a saved speed. Raising the limit lets players use their saved speed again, up to the new limit. To disable mod flight in the Nether, run `/fly dimension minecraft:the_nether false`. Flight pauses when you enter a disabled dimension and resumes when you return to an allowed one. You can turn off paused flight with `/fly`.
 
@@ -63,6 +63,12 @@ Safe phase exit is on by default. If a player is inside a block when phasing end
 Instant stop is off by default. While flying with `/fly`, releasing the direction keys stops horizontal drift immediately. Releasing the ascend or descend key stops vertical drift independently.
 
 Operators need permission level 2 or higher to run administrative commands. A global lock overrides personal settings and blocks personal changes for that setting. Unlocking restores previously saved personal overrides. `/fly status` shows whether each setting comes from a personal override, the global default, or a global lock.
+
+## Languages
+
+Server Flying supports English (`en_us`), Simplified Chinese (`zh_cn`), Traditional Chinese (`zh_tw`), Japanese (`ja_jp`), and Korean (`ko_kr`). For example, use `/fly language zh_cn` for your own messages or `/fly language server ja_jp` for the console.
+
+The server sends translated Server Flying messages to each player, including players on vanilla clients. Players follow their Minecraft language by default and receive English when their language is unsupported. The console and RCON use a separate setting that defaults to English. Preferences take effect immediately and persist across restarts.
 
 ## Permissions
 
@@ -78,11 +84,11 @@ All three `operatorsOnly` settings default to `false`. The flight operator restr
 
 ## Server configuration
 
-Flight access, speed limits, dimension restrictions, fall damage, phasing, instant stop, and safe phase exit settings persist in `config/serverflying.properties`.
+Flight access, speed limits, dimension restrictions, fall damage, phasing, instant stop, safe phase exit, and language preferences persist in `config/serverflying.properties`.
 
 `maxSpeed` defaults to `100`. `disabledDimensions` is a comma-separated list of dimension IDs and defaults to empty. The `safeExit` key sets the global default, and `forceSafeExit` controls its lock. Their defaults are `true` and `false` respectively.
 
-If the server pulls players back at high `/fly` speeds, set `bypassMovementChecks=true` in that file and restart the server. This setting defaults to `false` and applies to the vanilla movement speed check only while a player is actively flying with `/fly`.
+The server automatically adjusts the movement limit for active `/fly` flight based on the approved speed and continues to check movement against that limit.
 
 ## Build from source
 
@@ -98,7 +104,9 @@ The build runs the server regression tests and writes the mod JAR to `build/libs
 
 ## Publishing releases
 
-Open **Actions → Release / Publish → Run workflow** on `master`. Choose the Minecraft source branch and optionally enter Markdown release notes. The workflow reads `mod_version` from that branch, runs the build and GameTests, tags the tested commit with the version before the `+` suffix, publishes the JAR on GitHub, and sends the release to Telegram. [Open the publish workflow](https://github.com/NBWSLeee/Server-Flying/actions/workflows/release-publish.yml)
+1. Push the source changes and updated `mod_version` to the Minecraft version branch.
+2. Open **Actions → Release / Publish → Run workflow**, select `master` as the workflow branch, and set `source_branch` to the Minecraft version branch. Enter Markdown release notes or leave the field blank to generate them. [Open the publish workflow](https://github.com/NBWSLeee/Server-Flying/actions/workflows/release-publish.yml)
+3. GitHub Actions checks out the selected source branch, builds and tests the JAR, and tags the tested commit with the version before the `+` suffix. It then publishes the JAR under the GitHub Release's **Assets** and sends the release to Telegram. [View published releases](https://github.com/NBWSLeee/Server-Flying/releases)
 
 To send an existing release, open **Actions → Release / Send to Telegram → Run workflow** on `master`. Enter a tag such as `1.2.0` for one release, or leave it blank to send all published releases from oldest to newest. Each run sends the selected releases again. [Open the Telegram workflow](https://github.com/NBWSLeee/Server-Flying/actions/workflows/release-telegram.yml)
 
