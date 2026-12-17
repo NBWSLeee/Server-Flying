@@ -6,7 +6,7 @@ Server Flying adds `/fly` to Fabric servers. Players can toggle flight, adjust t
 
 | Minecraft | Mod version | Source branch | Java | Fabric Loader | Fabric API |
 | --- | --- | --- | --- | --- | --- |
-| 26.4 | `1.2.0+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
+| 26.4 | `1.3.0+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
 
 ## Installation
 
@@ -19,7 +19,7 @@ Server Flying adds `/fly` to Fabric servers. Players can toggle flight, adjust t
 
 Flight is available to everyone by default. Each player's toggle is independent.
 
-`status`, `maxSpeed`, `dimension`, `safeExit`, and `permissions` are available in development builds for Minecraft 26.4. The version table lists the latest published build.
+`status`, `maxSpeed`, `dimension`, `safeExit`, and `permissions` are available in development builds for Minecraft 26.4.
 
 | Command | Action | Access |
 | --- | --- | --- |
