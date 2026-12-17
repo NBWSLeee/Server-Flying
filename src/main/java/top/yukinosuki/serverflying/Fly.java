@@ -53,6 +53,8 @@ public final class Fly {
             CommandPermissionLevels.LEVEL_GAMEMASTERS);
     private static final AttachmentType<Float> SAVED_FLIGHT_SPEED = AttachmentRegistry.createPersistent(
             Identifier.fromNamespaceAndPath("serverflying", "flight"), Codec.FLOAT.fieldOf("speed").codec());
+    private static final AttachmentType<Boolean> FLYING_AT_DEATH = AttachmentRegistry.create(
+            Identifier.fromNamespaceAndPath("serverflying", "flying_at_death"));
     private final Map<UUID, FlightState> players = new HashMap<>();
     private final FlyConfig config;
 
@@ -203,7 +205,7 @@ public final class Fly {
             }
             float speed = player.getAbilities().getFlyingSpeed();
             player.setAttached(SAVED_FLIGHT_SPEED, speed);
-            enable(player, speed);
+            enable(player, speed, true);
             source.sendSuccess(() -> Component.literal("Flying enabled!"), false);
         }
         return 1;
@@ -222,15 +224,43 @@ public final class Fly {
         if (!permitted) {
             player.removeAttached(SAVED_FLIGHT_SPEED);
         } else if (allowsDimension(player)) {
-            enable(player, speed);
+            enable(player, speed, true);
         }
     }
 
-    private void enable(ServerPlayer player, float speed) {
+    void rememberFlightAtDeath(ServerPlayer player) {
+        if (players.containsKey(player.getUUID())) {
+            player.setAttached(FLYING_AT_DEATH, player.getAbilities().flying);
+        }
+    }
+
+    void restoreAfterRespawn(ServerPlayer oldPlayer, ServerPlayer newPlayer, boolean alive) {
+        players.remove(oldPlayer.getUUID());
+        Float speed = oldPlayer.getAttached(SAVED_FLIGHT_SPEED);
+        if (speed == null) {
+            return;
+        }
+        if (canUse(newPlayer)) {
+            newPlayer.setAttached(SAVED_FLIGHT_SPEED, speed);
+            if (allowsDimension(newPlayer)) {
+                boolean flying = oldPlayer.getAbilities().flying;
+                if (!alive) {
+                    flying = oldPlayer.getAttachedOrElse(FLYING_AT_DEATH, flying);
+                }
+                enable(newPlayer, speed, flying);
+                return;
+            }
+        } else {
+            newPlayer.removeAttached(SAVED_FLIGHT_SPEED);
+        }
+        refreshFlightOptions(newPlayer);
+    }
+
+    private void enable(ServerPlayer player, float speed, boolean flying) {
         Abilities abilities = player.getAbilities();
         players.put(player.getUUID(), new FlightState(player.gameMode(), abilities.mayfly, abilities.getFlyingSpeed()));
         abilities.mayfly = true;
-        abilities.flying = true;
+        abilities.flying = flying || player.isSpectator();
         abilities.setFlyingSpeed(effectiveSpeed(player, speed));
         player.resetFallDistance();
         refreshFlightOptions(player);
@@ -549,7 +579,7 @@ public final class Fly {
                 player.sendSystemMessage(Component.literal("Server Flying paused in this dimension."));
             }
         } else if (!players.containsKey(player.getUUID())) {
-            enable(player, savedSpeed);
+            enable(player, savedSpeed, true);
             player.sendSystemMessage(Component.literal("Server Flying resumed."));
         } else {
             refreshFlightOptions(player);

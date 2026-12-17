@@ -30,8 +30,11 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ClientboundCommandsPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerAbilitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
+import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
+import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerAbilitiesPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
@@ -42,7 +45,6 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.server.players.NameAndId;
 import net.minecraft.util.ProblemReporter;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.level.GameType;
@@ -551,17 +553,73 @@ public class FlyGameTests {
     }
 
     @GameTest
-    public void respawnClearsFlightAndSpeed(GameTestHelper helper) throws CommandSyntaxException {
-        ServerPlayer original = player(helper, GameType.SURVIVAL);
+    public void respawnRestoresActiveFlightAndSpeed(GameTestHelper helper) throws CommandSyntaxException {
+        Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        EmbeddedChannel channel = new EmbeddedChannel(connection);
+        ServerPlayer original = join(helper, new GameProfile(UUID.randomUUID(), "FlyTest"), Optional.empty(), connection);
+        original.setGameMode(GameType.SURVIVAL);
         execute(original, "fly");
         execute(original, "fly 3");
-        ServerPlayer respawned = helper.getLevel().getServer().getPlayerList()
-                .respawn(original, false, Entity.RemovalReason.KILLED);
+        original.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        original.kill(original.level());
+        helper.assertTrue(original.isDeadOrDying(), "The player must die before the respawn request");
+        original.connection.handlePlayerAbilities(new ServerboundPlayerAbilitiesPacket(new Abilities()));
+        original.connection.handleClientCommand(new ServerboundClientCommandPacket(
+                ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
+        ServerPlayer respawned = original.connection.player;
         cleanup(helper, respawned);
-        helper.assertFalse(respawned.getAbilities().mayfly, "Respawning must clear survival flight");
-        helper.assertValueEqual(respawned.getAbilities().getFlyingSpeed(), 0.05f, "Respawning must restore speed");
+        helper.assertTrue(respawned != original, "The respawn request must replace the dead player");
+        helper.assertTrue(respawned.getAbilities().mayfly && respawned.getAbilities().flying,
+                "Respawning must restore the flight state recorded at death");
+        helper.assertValueEqual(respawned.getAbilities().getFlyingSpeed(), 0.05f * 3, "Respawning must restore mod speed");
+
+        channel.runPendingTasks();
+        boolean sawRespawn = false;
+        ClientboundPlayerAbilitiesPacket abilitiesAfterRespawn = null;
+        for (Object packet = channel.readOutbound(); packet != null; packet = channel.readOutbound()) {
+            if (packet instanceof ClientboundRespawnPacket) {
+                sawRespawn = true;
+            } else if (sawRespawn && packet instanceof ClientboundPlayerAbilitiesPacket abilities) {
+                abilitiesAfterRespawn = abilities;
+            }
+        }
+        helper.assertTrue(abilitiesAfterRespawn != null && abilitiesAfterRespawn.canFly()
+                        && abilitiesAfterRespawn.isFlying() && abilitiesAfterRespawn.getFlyingSpeed() == 0.05f * 3,
+                "The client must receive the restored flight state and speed after the respawn packet");
         execute(respawned, "fly");
-        helper.assertTrue(respawned.getAbilities().flying, "The first toggle after respawn must enable flight");
+        helper.assertFalse(respawned.getAbilities().mayfly, "The first toggle after respawn must disable flight");
+        helper.assertValueEqual(respawned.getAbilities().getFlyingSpeed(), 0.05f,
+                "Disabling flight after respawn must restore the original speed");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void respawnKeepsGroundedAndDisabledFlightStates(GameTestHelper helper) throws CommandSyntaxException {
+        ServerPlayer original = player(helper, GameType.SURVIVAL);
+        execute(original, "fly");
+        execute(original, "fly 2");
+        original.connection.handlePlayerAbilities(new ServerboundPlayerAbilitiesPacket(new Abilities()));
+        original.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        original.kill(original.level());
+        original.connection.handleClientCommand(new ServerboundClientCommandPacket(
+                ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
+        ServerPlayer grounded = original.connection.player;
+        cleanup(helper, grounded);
+        helper.assertTrue(grounded != original, "The grounded player must have respawned");
+        helper.assertTrue(grounded.getAbilities().mayfly, "Grounded players must retain their flight toggle");
+        helper.assertFalse(grounded.getAbilities().flying, "Grounded players must stay grounded after respawn");
+        helper.assertValueEqual(grounded.getAbilities().getFlyingSpeed(), 0.1f, "Grounded players must keep mod speed");
+
+        execute(grounded, "fly");
+        grounded.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        grounded.kill(grounded.level());
+        grounded.connection.handleClientCommand(new ServerboundClientCommandPacket(
+                ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
+        ServerPlayer disabled = grounded.connection.player;
+        cleanup(helper, disabled);
+        helper.assertTrue(disabled != grounded, "The player with flight off must have respawned");
+        helper.assertFalse(disabled.getAbilities().mayfly || disabled.getAbilities().flying,
+                "Respawning must leave disabled flight off");
         helper.succeed();
     }
 
