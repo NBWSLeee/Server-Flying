@@ -19,17 +19,22 @@ Server Flying adds `/fly` to Fabric servers. Players can toggle flight, adjust t
 
 Flight is available to everyone by default. Each player's toggle is independent.
 
+`status`, `maxSpeed`, `dimension`, `safeExit`, and `permissions` are available in development builds for Minecraft 26.4. The version table lists the latest published build.
+
 | Command | Action | Access |
 | --- | --- | --- |
-| `/fly` | Toggle your flight | Players |
-| `/fly <speed>` | Set a speed multiplier from `0.1` to `100`, where `1` is vanilla flight speed | Players with flight enabled |
+| `/fly` | Toggle your flight | Players with flight permission |
+| `/fly status` | Show your flight state, speeds, current dimension, settings, and permissions | Players with access to `/fly` |
+| `/fly <speed>` | Set a speed multiplier from `0.1` up to the server limit, where `1` is vanilla flight speed | Players with flight enabled and speed permission |
+| `/fly maxSpeed [limit]` | Show or set the server speed limit from `0.1` to `100` | Operators / console |
+| `/fly dimension <dimension> [true\|false]` | Show or set whether mod flight is allowed in that dimension | Operators / console |
 | `/fly fallDamage [true\|false]` | Toggle or set your fall damage | Players with access to `/fly` |
 | `/fly fallDamage default` | Follow the server's fall damage setting | Players with access to `/fly` |
 | `/fly fallDamage global [true\|false]` | Toggle or set the server default | Operators / console |
 | `/fly fallDamage global <true\|false> force` | Set the global value and lock it for all players | Operators / console |
 | `/fly fallDamage global force <true\|false>` | Lock or unlock the current global value | Operators / console |
-| `/fly phase [true\|false]` | Toggle or set whether you can fly through blocks | Players with access to `/fly` |
-| `/fly phase default` | Follow the server's phasing setting | Players with access to `/fly` |
+| `/fly phase [true\|false]` | Toggle or set whether you can fly through blocks | Players with access to `/fly` and phasing permission |
+| `/fly phase default` | Follow the server's phasing setting | Players with access to `/fly` and phasing permission |
 | `/fly phase global [true\|false]` | Toggle or set the server default for phasing | Operators / console |
 | `/fly phase global <true\|false> force` | Set the global phasing value and lock it for all players | Operators / console |
 | `/fly phase global force <true\|false>` | Lock or unlock the current global phasing value | Operators / console |
@@ -38,23 +43,44 @@ Flight is available to everyone by default. Each player's toggle is independent.
 | `/fly instantStop global [true\|false]` | Toggle or set the server default for instant stop | Operators / console |
 | `/fly instantStop global <true\|false> force` | Set the global instant stop value and lock it for all players | Operators / console |
 | `/fly instantStop global force <true\|false>` | Lock or unlock the current global instant stop value | Operators / console |
-| `/fly operatorsOnly` | Show the access setting | Operators / console |
-| `/fly operatorsOnly true` | Restrict flight to operators | Operators / console |
-| `/fly operatorsOnly false` | Allow everyone to fly | Operators / console |
+| `/fly safeExit [true\|false]` | Toggle or set safe phase exit for yourself | Players with access to `/fly` |
+| `/fly safeExit default` | Follow the server's safe phase exit setting | Players with access to `/fly` |
+| `/fly safeExit global [true\|false]` | Toggle or set the server default for safe phase exit | Operators / console |
+| `/fly safeExit global <true\|false> force` | Set the global safe phase exit value and lock it | Operators / console |
+| `/fly safeExit global force <true\|false>` | Lock or unlock the current global safe phase exit value | Operators / console |
+| `/fly permissions <fly\|speed\|phase> operatorsOnly [true\|false]` | Show or set the operator-only rule for one feature | Operators / console |
 
-If `/fly` was enabled when you logged out, flight resumes at your saved speed when you reconnect, provided you still have permission to use it. Changing game modes preserves `/fly` and its speed while you have permission. Respawning after death clears the mod's flight state and saved speed.
+If `/fly` was enabled when you logged out, flight resumes when you reconnect if you have permission and the current dimension allows it. Changing game modes preserves `/fly` and its speed while you have permission. Respawning after death clears the mod's flight state and saved speed.
+
+The speed limit applies immediately to online players and also applies when restoring a saved speed. Raising the limit lets players use their saved speed again, up to the new limit. To disable mod flight in the Nether, run `/fly dimension minecraft:the_nether false`. Flight pauses when you enter a disabled dimension and resumes when you return to an allowed one. You can turn off paused flight with `/fly`.
 
 Fall damage is disabled by default while Server Flying grants flight. When enabled, normal fall damage applies after you stop flying even while `/fly` is still enabled.
 
 Phasing is off by default. When enabled, you can fly through blocks while actively flying with `/fly`. Your game mode and its interaction permissions still apply. Block collision resumes when you stop flying.
 
+Safe phase exit is on by default. If a player is inside a block when phasing ends, the server looks for a nearby clear landing spot and falls back to the world's spawn if needed. Turning safe exit off restores collision at the player's current position.
+
 Instant stop is off by default. While flying with `/fly`, releasing the direction keys stops horizontal drift immediately. Releasing the ascend or descend key stops vertical drift independently.
 
-Operators need permission level 2 or higher to run the administrative commands. A global lock applies its value to every player and blocks personal changes for that setting. Unlocking restores previously saved personal overrides.
+Operators need permission level 2 or higher to run administrative commands. A global lock overrides personal settings and blocks personal changes for that setting. Unlocking restores previously saved personal overrides. `/fly status` shows whether each setting comes from a personal override, the global default, or a global lock.
+
+## Permissions
+
+An operator or the console can query each feature's `operatorsOnly` setting by omitting the value, or change it by supplying `true` or `false`. For example, `/fly permissions phase operatorsOnly true` restricts phasing to operators by default. A compatible Fabric permissions provider can also grant or deny the following permissions by player or group.
+
+| Feature | Permission node | Config key |
+| --- | --- | --- |
+| Flight | `serverflying:fly` | `permissions.fly.operatorsOnly` |
+| Speed changes | `serverflying:speed` | `permissions.speed.operatorsOnly` |
+| Phasing | `serverflying:phase` | `permissions.phase.operatorsOnly` |
+
+All three `operatorsOnly` settings default to `false`. The flight operator restriction also applies to players with a permission provider grant. The speed and phasing operator settings supply defaults when the provider has no explicit rule. A global phasing lock still requires phasing permission.
 
 ## Server configuration
 
-Flight access, fall damage, phasing, and instant stop settings persist in `config/serverflying.properties`.
+Flight access, speed limits, dimension restrictions, fall damage, phasing, instant stop, and safe phase exit settings persist in `config/serverflying.properties`.
+
+`maxSpeed` defaults to `100`. `disabledDimensions` is a comma-separated list of dimension IDs and defaults to empty. The `safeExit` key sets the global default, and `forceSafeExit` controls its lock. Their defaults are `true` and `false` respectively.
 
 If the server pulls players back at high `/fly` speeds, set `bypassMovementChecks=true` in that file and restart the server. This setting defaults to `false` and applies to the vanilla movement speed check only while a player is actively flying with `/fly`.
 
