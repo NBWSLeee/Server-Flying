@@ -86,8 +86,8 @@ jobs:
             tag="$(jq -r '.tag_name' <<< "$release")"
             printf 'Sending release %s\n' "$tag"
             release_dir="$(mktemp -d "$asset_dir/release.XXXXXX")"
-            if ! gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
-              --dir "$release_dir" --pattern 'server-flying-*.jar'; then
+            if ! gh release download --repo "$GITHUB_REPOSITORY" \
+              --dir "$release_dir" --pattern 'server-flying-*.jar' -- "$tag"; then
               failed=1
               continue
             fi

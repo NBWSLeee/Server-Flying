@@ -8,6 +8,10 @@ on:
         default: '26.4'
         required: true
         type: string
+      release_tag:
+        description: Git tag to publish (leave blank to use the mod version without the + suffix)
+        required: false
+        type: string
       release_notes:
         description: Release notes in Markdown (leave blank to generate them)
         required: false
@@ -38,6 +42,7 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.release_tag }}
         shell: bash
         run: |
           set -euo pipefail
@@ -46,9 +51,13 @@ jobs:
             echo 'Expected a single mod_version such as 1.2.0+26.4 in gradle.properties.' >&2
             exit 1
           fi
-          tag="${version%%+*}"
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $tag already exists. Bump mod_version to publish a new release, or use Release / Send to Telegram." >&2
+          tag="${REQUESTED_TAG:-${version%%+*}}"
+          if ! git check-ref-format "refs/tags/$tag"; then
+            echo 'Enter a valid Git tag in release_tag.' >&2
+            exit 1
+          fi
+          if gh release view --repo "$GITHUB_REPOSITORY" -- "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists. Choose an unused release tag, or use Release / Send to Telegram." >&2
             exit 1
           fi
           printf 'version=%s\ntag=%s\ncommit=%s\n' "$version" "$tag" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -84,14 +93,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ref="repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG"
+          encoded_tag="$(jq -nr --arg tag "$RELEASE_TAG" '$tag | split("/") | map(@uri) | join("/")')"
+          ref="repos/$GITHUB_REPOSITORY/git/ref/tags/$encoded_tag"
           if ! gh api "$ref" --silent 2>/dev/null; then
             gh api "repos/$GITHUB_REPOSITORY/git/refs" --silent \
               -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$SOURCE_COMMIT"
           fi
-          tagged_commit="$(gh api "$ref" --jq '.object | select(.type == "commit") | .sha')"
-          if [[ "$tagged_commit" != "$SOURCE_COMMIT" ]]; then
-            echo "Tag $RELEASE_TAG points to a different object. Use an unused version number." >&2
+          target="$(gh api "$ref" --jq '.object')"
+          while [[ "$(jq -r '.type' <<< "$target")" == tag ]]; do
+            object_sha="$(jq -er '.sha' <<< "$target")"
+            target="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object_sha" --jq '.object')"
+          done
+          if ! jq -e --arg sha "$SOURCE_COMMIT" '.type == "commit" and .sha == $sha' <<< "$target" >/dev/null; then
+            echo "Tag $RELEASE_TAG points to a different object. Choose an unused tag or one that points to the built commit." >&2
             exit 1
           fi
 
@@ -100,8 +114,8 @@ jobs:
             printf '%s\n' "$RELEASE_NOTES" > "$RUNNER_TEMP/server-flying-release-notes.md"
             notes=(--notes-file "$RUNNER_TEMP/server-flying-release-notes.md")
           fi
-          gh release create "$RELEASE_TAG" "server-flying-$MOD_VERSION.jar" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Server Flying $MOD_VERSION" "${notes[@]}"
+          gh release create --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Server Flying $MOD_VERSION" "${notes[@]}" -- "$RELEASE_TAG" "server-flying-$MOD_VERSION.jar"
 
   telegram:
     needs: [build, publish]

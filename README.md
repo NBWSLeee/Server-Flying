@@ -105,8 +105,8 @@ The build runs the server regression tests and writes the mod JAR to `build/libs
 ## Publishing releases
 
 1. Push the source changes and updated `mod_version` to the Minecraft version branch.
-2. Open **Actions → Release / Publish → Run workflow**, select `master` as the workflow branch, and set `source_branch` to the Minecraft version branch. Enter Markdown release notes or leave the field blank to generate them. [Open the publish workflow](https://github.com/NBWSLeee/Server-Flying/actions/workflows/release-publish.yml)
-3. GitHub Actions checks out the selected source branch, builds and tests the JAR, and tags the tested commit with the version before the `+` suffix. It then publishes the JAR under the GitHub Release's **Assets** and sends the release to Telegram. [View published releases](https://github.com/NBWSLeee/Server-Flying/releases)
+2. Open **Actions → Release / Publish → Run workflow**, select `master` as the workflow branch, and set `source_branch` to the Minecraft version branch. Set `release_tag` to a custom tag such as `v1.4.0`, or leave it blank to use the part of `mod_version` before `+`. Enter Markdown release notes or leave the field blank to generate them. [Open the publish workflow](https://github.com/NBWSLeee/Server-Flying/actions/workflows/release-publish.yml)
+3. GitHub Actions builds and tests the JAR from the selected branch. It creates the tag at the tested commit or verifies that an existing tag points to it. It then publishes the JAR under **Assets** and sends the release to Telegram. [View published releases](https://github.com/NBWSLeee/Server-Flying/releases)
 
 To send an existing release, open **Actions → Release / Send to Telegram → Run workflow** on `master`. Enter a tag such as `1.2.0` for one release, or leave it blank to send all published releases from oldest to newest. Each run sends the selected releases again. [Open the Telegram workflow](https://github.com/NBWSLeee/Server-Flying/actions/workflows/release-telegram.yml)
 
