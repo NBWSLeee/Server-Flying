@@ -20,7 +20,6 @@ final class FlyConfig {
     static final float DEFAULT_MAX_SPEED = 100.0f;
     private static final String MAX_SPEED = "maxSpeed";
     private static final String DISABLED_DIMENSIONS = "disabledDimensions";
-    private static final String BYPASS_MOVEMENT_CHECKS = "bypassMovementChecks";
     private static final String FALL_DAMAGE = "fallDamage";
     private static final String FORCE_FALL_DAMAGE = "forceFallDamage";
     private static final String PLAYER_FALL_DAMAGE = "fallDamage.";
@@ -31,12 +30,14 @@ final class FlyConfig {
 
     FlyConfig(Path path) throws IOException {
         this.path = path;
-        if (Files.exists(path)) {
+        boolean exists = Files.exists(path);
+        if (exists) {
             try (Reader reader = Files.newBufferedReader(path)) {
                 properties.load(reader);
             }
+            properties.remove("bypassMovementChecks");
             for (String key : properties.stringPropertyNames()) {
-                if (key.equals(BYPASS_MOVEMENT_CHECKS) || key.equals(FALL_DAMAGE)
+                if (key.equals(FALL_DAMAGE)
                         || key.equals(FORCE_FALL_DAMAGE) || key.startsWith(PLAYER_FALL_DAMAGE)
                         || Arrays.stream(FlightPermission.values()).anyMatch(p -> p.operatorsOnlyKey.equals(key))
                         || Arrays.stream(FlightOption.values()).anyMatch(option -> option.matches(key))) {
@@ -68,8 +69,7 @@ final class FlyConfig {
         } catch (IllegalArgumentException exception) {
             throw new IOException("Invalid flight settings in " + path + ": " + exception.getMessage(), exception);
         }
-        if (!properties.containsKey(BYPASS_MOVEMENT_CHECKS)) {
-            properties.setProperty(BYPASS_MOVEMENT_CHECKS, "false");
+        if (!exists) {
             save(properties);
         }
     }
@@ -104,10 +104,6 @@ final class FlyConfig {
         }
         save(DISABLED_DIMENSIONS, String.join(",", updated));
         disabledDimensions = Set.copyOf(updated);
-    }
-
-    boolean bypassMovementChecks() {
-        return Boolean.parseBoolean(properties.getProperty(BYPASS_MOVEMENT_CHECKS));
     }
 
     boolean globalFallDamage() {
@@ -192,7 +188,7 @@ final class FlyConfig {
         try {
             try (Writer writer = Files.newBufferedWriter(temporary)) {
                 updated.store(writer, """
-                        Server Flying settings. Enable bypassMovementChecks for high-speed flight.
+                        Server Flying settings.
                         maxSpeed is a multiplier (0.1 to 100). disabledDimensions is a comma-separated list of dimension IDs.
                         Operator settings use permissions.fly.operatorsOnly, permissions.speed.operatorsOnly,
                         and permissions.phase.operatorsOnly. Safe phase exit defaults to true.

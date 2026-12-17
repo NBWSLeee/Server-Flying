@@ -280,11 +280,33 @@ public class FlyGameTests {
     }
 
     @GameTest
+    public void highSpeedFlightStillChecksExcessiveMovement(GameTestHelper helper) throws CommandSyntaxException {
+        Vec3 start = helper.absoluteVec(new Vec3(1.5, 80, 1.5));
+        Vec3 target = start.add(0, 18, 0);
+
+        PositionTest normal = positionTest(helper);
+        execute(normal.player(), "fly");
+        moveFrom(helper, normal.player(), normal.channel(), start, target);
+        helper.assertValueEqual(normal.player().position(), start, "Normal flight must still use the vanilla limit");
+
+        PositionTest fast = positionTest(helper);
+        execute(fast.player(), "fly");
+        execute(fast.player(), "fly 50");
+        moveFrom(helper, fast.player(), fast.channel(), start, target);
+        helper.assertValueEqual(fast.player().position(), target, "The server must accept approved high-speed movement");
+
+        PositionTest tooFast = positionTest(helper);
+        execute(tooFast.player(), "fly");
+        execute(tooFast.player(), "fly 50");
+        moveFrom(helper, tooFast.player(), tooFast.channel(), start, start.add(0, 140, 0));
+        helper.assertValueEqual(tooFast.player().position(), start, "High-speed flight must still reject excessive movement");
+        helper.succeed();
+    }
+
+    @GameTest
     public void phaseModeAllowsWallMovementOnlyDuringFlight(GameTestHelper helper) throws CommandSyntaxException {
-        Connection connection = new Connection(PacketFlow.SERVERBOUND);
-        EmbeddedChannel channel = new EmbeddedChannel(connection);
-        ServerPlayer player = join(helper, new GameProfile(UUID.randomUUID(), "FlyTest"), Optional.empty(), connection);
-        player.setGameMode(GameType.SURVIVAL);
+        PositionTest test = positionTest(helper);
+        ServerPlayer player = test.player();
         helper.setBlock(2, 1, 1, Blocks.STONE);
         helper.setBlock(2, 2, 1, Blocks.STONE);
         Vec3 start = helper.absoluteVec(new Vec3(1.5, 1, 1.5));
@@ -298,20 +320,7 @@ public class FlyGameTests {
                     "The wall must block movement without flight");
 
             execute(player, "fly");
-            player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
-            player.connection.teleport(start.x, start.y, start.z, 0, 0);
-            player.connection.resetPosition();
-            channel.runPendingTasks();
-            ClientboundPlayerPositionPacket teleport = null;
-            for (Object packet = channel.readOutbound(); packet != null; packet = channel.readOutbound()) {
-                if (packet instanceof ClientboundPlayerPositionPacket position) {
-                    teleport = position;
-                }
-            }
-            helper.assertTrue(teleport != null, "The server must send a position packet before the movement test");
-            player.connection.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(
-                    teleport.id(), start.x, start.y, start.z, 0, 0));
-            player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(insideWall, false, false));
+            moveFrom(helper, player, test.channel(), start, insideWall);
             helper.assertTrue(player.position().distanceToSqr(insideWall) < 0.01,
                     "With phase enabled, the server must accept movement into the stone wall");
             helper.assertFalse(player.isInWall(), "Phasing must suppress damage from suffocating in the wall");
@@ -731,9 +740,8 @@ public class FlyGameTests {
             UUID player = UUID.randomUUID();
             helper.assertFalse(config.operatorsOnly(FlightPermission.FLY), "Flight must be public by default");
             helper.assertTrue(config.playerValue(FlightOption.SAFE_EXIT, player), "Safe phase exit must default to on");
-            helper.assertFalse(config.bypassMovementChecks(), "Movement checks must remain enabled by default");
-            helper.assertTrue(Files.readString(path).contains("bypassMovementChecks=false"),
-                    "The movement check setting must be written to the server config");
+            helper.assertFalse(Files.readString(path).contains("bypassMovementChecks"),
+                    "New configurations must omit the obsolete movement check option");
             Files.writeString(path, """
                     operatorsOnly=true
                     speedOperatorsOnly=true
@@ -750,12 +758,13 @@ public class FlyGameTests {
                     permissions.phase.operatorsOnly=false
                     """);
             config = new FlyConfig(path);
-            helper.assertTrue(config.bypassMovementChecks(), "Movement check bypass must be read from the config");
             helper.assertTrue(config.operatorsOnly(FlightPermission.FLY) && config.operatorsOnly(FlightPermission.SPEED),
                     "Flight and speed operator settings must be read from the configuration");
             helper.assertFalse(config.operatorsOnly(FlightPermission.PHASE),
                     "The phase operator setting must be independent of flight and speed");
             config.setMaxSpeed(3.5f);
+            helper.assertFalse(Files.readString(path).contains("bypassMovementChecks"),
+                    "Saving the configuration must drop the obsolete movement check option");
             config.setDimensionAllowed(Level.NETHER.identifier(), false);
             config = new FlyConfig(path);
             helper.assertTrue(config.operatorsOnly(FlightPermission.FLY), "Operators-only access must survive reload");
@@ -842,6 +851,35 @@ public class FlyGameTests {
         server.getPlayerList().placeNewPlayer(connection, player, cookie);
         cleanup(helper, player);
         return player;
+    }
+
+    private static PositionTest positionTest(GameTestHelper helper) {
+        Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        EmbeddedChannel channel = new EmbeddedChannel(connection);
+        ServerPlayer player = join(helper, new GameProfile(UUID.randomUUID(), "FlyTest"), Optional.empty(), connection);
+        player.setGameMode(GameType.SURVIVAL);
+        return new PositionTest(player, channel);
+    }
+
+    private static void moveFrom(GameTestHelper helper, ServerPlayer player, EmbeddedChannel channel, Vec3 start,
+            Vec3 target) {
+        player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        player.connection.teleport(start.x, start.y, start.z, 0, 0);
+        player.connection.resetPosition();
+        channel.runPendingTasks();
+        ClientboundPlayerPositionPacket teleport = null;
+        for (Object packet = channel.readOutbound(); packet != null; packet = channel.readOutbound()) {
+            if (packet instanceof ClientboundPlayerPositionPacket position) {
+                teleport = position;
+            }
+        }
+        helper.assertTrue(teleport != null, "The server must send a position packet before the movement test");
+        player.connection.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(
+                teleport.id(), start.x, start.y, start.z, 0, 0));
+        player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(target, false, false));
+    }
+
+    private record PositionTest(ServerPlayer player, EmbeddedChannel channel) {
     }
 
     private static void cleanup(GameTestHelper helper, ServerPlayer player) {

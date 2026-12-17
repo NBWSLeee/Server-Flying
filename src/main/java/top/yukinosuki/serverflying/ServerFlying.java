@@ -32,8 +32,8 @@ public class ServerFlying implements ModInitializer {
         return fly != null && fly.takesFallDamage(player);
     }
 
-    public static boolean shouldBypassMovementChecks(ServerPlayer player) {
-        return fly != null && fly.shouldBypassMovementChecks(player);
+    public static float flightMovementLimitSquared(ServerPlayer player, float vanillaLimitSquared) {
+        return fly == null ? vanillaLimitSquared : fly.flightMovementLimitSquared(player, vanillaLimitSquared);
     }
 
     public static boolean isPhasing(Player player) {

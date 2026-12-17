@@ -460,9 +460,24 @@ public final class Fly {
                 && config.fallDamage(player.getUUID());
     }
 
-    boolean shouldBypassMovementChecks(ServerPlayer player) {
-        return config.bypassMovementChecks() && players.containsKey(player.getUUID())
-                && player.getAbilities().flying;
+    float flightMovementLimitSquared(ServerPlayer player, float vanillaLimitSquared) {
+        Abilities abilities = player.getAbilities();
+        Float savedSpeed = player.getAttached(SAVED_FLIGHT_SPEED);
+        if (!abilities.mayfly || !abilities.flying || !players.containsKey(player.getUUID())
+                || savedSpeed == null || !allowsDimension(player) || !canUse(player)) {
+            return vanillaLimitSquared;
+        }
+
+        float approvedSpeed = Math.min(abilities.getFlyingSpeed(), effectiveSpeed(player, savedSpeed));
+        if (!Float.isFinite(approvedSpeed) || approvedSpeed <= 0) {
+            return vanillaLimitSquared;
+        }
+        // Horizontal sprint acceleration is twice the flight ability speed. Vertical input adds three times
+        // that speed. Divide by the fraction of velocity lost per tick to bound sustained flight on both axes.
+        double horizontalSpeed = 2.0 * approvedSpeed / (1.0 - 0.91f);
+        double verticalSpeed = 3.0 * approvedSpeed / (1.0 - 0.6);
+        double flightLimitSquared = horizontalSpeed * horizontalSpeed + verticalSpeed * verticalSpeed;
+        return (float) Math.max(vanillaLimitSquared, flightLimitSquared);
     }
 
     void moveToSafetyIfEnabled(ServerPlayer player) {
