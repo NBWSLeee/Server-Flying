@@ -7,10 +7,16 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.fabricmc.fabric.api.permission.v1.PermissionContext;
+import net.fabricmc.fabric.api.permission.v1.PermissionEvents;
+import net.fabricmc.fabric.api.permission.v1.PermissionNode;
+import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.ExecutionCommandSource;
 import net.minecraft.commands.ParseContext;
@@ -19,6 +25,7 @@ import net.minecraft.commands.SuggestionBox;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.Connection;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
@@ -29,6 +36,7 @@ import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerAbilitiesPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
@@ -38,11 +46,14 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.portal.TeleportTransition;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.Vec3;
 import top.yukinosuki.serverflying.FlyConfig.FlightOption;
+import top.yukinosuki.serverflying.FlyConfig.FlightPermission;
 
 public class FlyGameTests {
     @GameTest
@@ -115,15 +126,16 @@ public class FlyGameTests {
         CommandSourceStack ordinary = player.createCommandSourceStack().withPermission(LevelBasedPermissionSet.ALL);
         CommandSourceStack operator = operatorPlayer.createCommandSourceStack();
         helper.assertTrue(clientHasFlyCommand(player), "Ordinary players must receive the public flight command");
-        rejects(helper, ordinary, "fly operatorsOnly true");
+        rejects(helper, operator, "fly operatorsOnly true");
+        rejects(helper, ordinary, "fly permissions fly operatorsOnly true");
         execute(ordinary, "fly");
         try {
-            execute(operator, "fly operatorsOnly true");
+            execute(operator, "fly permissions fly operatorsOnly true");
             helper.assertFalse(player.getAbilities().mayfly, "Restricting access must revoke active non-operator flight");
             helper.assertFalse(clientHasFlyCommand(player), "Ordinary players must lose the restricted flight command");
             rejects(helper, ordinary, "fly");
             rejects(helper, ordinary, "fly 2");
-            rejects(helper, ordinary, "fly operatorsOnly false");
+            rejects(helper, ordinary, "fly permissions fly operatorsOnly false");
             execute(operator, "fly");
             ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(server);
             helper.assertTrue(operatorPlayer.getAbilities().flying, "Operators retain access");
@@ -131,7 +143,7 @@ public class FlyGameTests {
             ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(server);
             helper.assertFalse(operatorPlayer.getAbilities().mayfly, "Losing operator status must revoke restricted flight");
         } finally {
-            execute(server.createCommandSourceStack(), "fly operatorsOnly false");
+            execute(server.createCommandSourceStack(), "fly permissions fly operatorsOnly false");
             server.getPlayerList().deop(operatorId);
         }
         helper.assertTrue(clientHasFlyCommand(player), "Ordinary players must receive the public flight command again");
@@ -304,6 +316,8 @@ public class FlyGameTests {
 
             player.connection.handlePlayerAbilities(new ServerboundPlayerAbilitiesPacket(new Abilities()));
             helper.assertFalse(ServerFlying.isPhasing(player), "Ending active flight must restore collision");
+            helper.assertTrue(player.level().noBlockCollision(player, player.getBoundingBox()),
+                    "Ending active flight inside a wall must move the player out of the wall");
             player.setPos(start);
             player.move(MoverType.PLAYER, insideWall.subtract(start));
             helper.assertTrue(player.position().distanceToSqr(insideWall) > 0.01,
@@ -314,6 +328,226 @@ public class FlyGameTests {
             execute(player, "fly phase default");
         }
         helper.succeed();
+    }
+
+    @GameTest
+    public void globalPhaseLockSafelyRestoresCollision(GameTestHelper helper) throws CommandSyntaxException {
+        ServerPlayer player = player(helper, GameType.SURVIVAL);
+        CommandSourceStack console = player.level().getServer().createCommandSourceStack();
+        helper.setBlock(2, 1, 1, Blocks.STONE);
+        helper.setBlock(2, 2, 1, Blocks.STONE);
+        helper.setBlock(1, 0, 1, Blocks.STONE);
+        Vec3 insideWall = helper.absoluteVec(new Vec3(2.5, 1, 1.5));
+        try {
+            execute(player, "fly");
+            execute(player, "fly phase true");
+            player.setPos(insideWall);
+            execute(console, "fly phase global false force");
+            helper.assertFalse(ServerFlying.isPhasing(player), "The global lock must turn phasing off");
+            helper.assertTrue(player.getAbilities().flying, "Turning off phasing must preserve flight");
+            helper.assertTrue(player.level().noBlockCollision(player, player.getBoundingBox()),
+                    "Turning off phasing inside a wall must move the player into clear space");
+            helper.assertTrue(player.position().distanceTo(insideWall) <= 8,
+                    "A nearby supported landing must take priority over world spawn");
+        } finally {
+            execute(console, "fly phase global force false");
+            execute(player, "fly phase default");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void safePhaseExitFollowsPersonalAndGlobalSettings(GameTestHelper helper) throws CommandSyntaxException {
+        ServerPlayer player = player(helper, GameType.SURVIVAL);
+        CommandSourceStack console = player.level().getServer().createCommandSourceStack();
+        helper.setBlock(2, 1, 1, Blocks.STONE);
+        helper.setBlock(2, 2, 1, Blocks.STONE);
+        helper.setBlock(1, 0, 1, Blocks.STONE);
+        Vec3 insideWall = helper.absoluteVec(new Vec3(2.5, 1, 1.5));
+        try {
+            execute(player, "fly");
+            execute(player, "fly phase true");
+            execute(console, "fly safeExit global true");
+            execute(player, "fly safeExit false");
+            player.setPos(insideWall);
+            player.connection.handlePlayerAbilities(new ServerboundPlayerAbilitiesPacket(new Abilities()));
+            helper.assertFalse(ServerFlying.isPhasing(player), "Stopping flight must still restore collision");
+            helper.assertValueEqual(player.position(), insideWall, "A personal opt-out must prevent relocation on landing");
+
+            Abilities startFlying = new Abilities();
+            startFlying.flying = true;
+            player.connection.handlePlayerAbilities(new ServerboundPlayerAbilitiesPacket(startFlying));
+            execute(console, "fly safeExit global force true");
+            rejects(helper, player.createCommandSourceStack(), "fly safeExit false");
+            rejects(helper, player.createCommandSourceStack(), "fly safeExit default");
+            helper.assertTrue(status(player).contains("Safe phase exit: enabled (global lock)"),
+                    "Status must show the effective safe exit lock");
+            execute(player, "fly phase false");
+            helper.assertTrue(player.level().noBlockCollision(player, player.getBoundingBox()),
+                    "A global lock must relocate the player when they turn off phasing");
+
+            execute(console, "fly safeExit global force false");
+            helper.assertTrue(status(player).contains("Safe phase exit: disabled (personal setting)"),
+                    "Unlocking must restore the saved personal opt-out");
+            execute(player, "fly safeExit default");
+            helper.assertTrue(status(player).contains("Safe phase exit: enabled (global default)"),
+                    "Clearing the override must restore the global default");
+            execute(player, "fly safeExit true");
+            execute(console, "fly safeExit global false force");
+            execute(player, "fly phase true");
+            player.setPos(insideWall);
+            execute(player, "fly");
+            helper.assertFalse(player.getAbilities().mayfly, "Turning off flight must still revoke flight");
+            helper.assertValueEqual(player.position(), insideWall, "A forced opt-out must prevent relocation");
+        } finally {
+            execute(console, "fly safeExit global true force");
+            execute(console, "fly safeExit global force false");
+            execute(player, "fly safeExit default");
+            execute(player, "fly phase default");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void globalSpeedLimitAppliesToOnlineAndReturningPlayers(GameTestHelper helper) throws CommandSyntaxException {
+        ServerPlayer original = player(helper, GameType.SURVIVAL);
+        MinecraftServer server = original.level().getServer();
+        CommandSourceStack console = server.createCommandSourceStack();
+        try {
+            execute(original, "fly");
+            execute(original, "fly 8");
+            rejects(helper, original.createCommandSourceStack(), "fly maxSpeed 3");
+            execute(console, "fly maxSpeed 3");
+            helper.assertValueEqual(original.getAbilities().getFlyingSpeed(), 0.05f * 3, "Online speed must be capped");
+            rejects(helper, original.createCommandSourceStack(), "fly 4");
+            server.getPlayerList().remove(original);
+            ServerPlayer returned = reconnect(helper, original);
+            helper.assertValueEqual(returned.getAbilities().getFlyingSpeed(), 0.05f * 3, "Saved speed must be capped on login");
+            execute(console, "fly maxSpeed 10");
+            helper.assertValueEqual(returned.getAbilities().getFlyingSpeed(), 0.05f * 8,
+                    "Raising the cap must restore the saved speed");
+        } finally {
+            execute(console, "fly maxSpeed 100");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void restrictedDimensionPausesAndResumesFlight(GameTestHelper helper) throws CommandSyntaxException {
+        ServerPlayer player = player(helper, GameType.SURVIVAL);
+        ServerLevel overworld = player.level();
+        MinecraftServer server = overworld.getServer();
+        ServerLevel nether = server.getLevel(Level.NETHER);
+        CommandSourceStack console = server.createCommandSourceStack();
+        Vec3 original = player.position();
+        try {
+            execute(player, "fly");
+            execute(player, "fly 3");
+            rejects(helper, player.createCommandSourceStack(), "fly dimension minecraft:the_nether false");
+            execute(console, "fly dimension minecraft:the_nether false");
+            player.teleport(new TeleportTransition(nether, new Vec3(0.5, 80, 0.5), Vec3.ZERO, 0, 0,
+                    TeleportTransition.DO_NOTHING));
+            ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(server);
+            helper.assertFalse(player.getAbilities().mayfly, "Entering the disabled dimension must suspend flight");
+            helper.assertTrue(status(player).contains("Server Flying: paused"), "Paused flight must appear in status");
+            player.teleport(new TeleportTransition(overworld, original, Vec3.ZERO, 0, 0, TeleportTransition.DO_NOTHING));
+            ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(server);
+            helper.assertTrue(player.getAbilities().flying, "Returning to an allowed dimension must resume flight");
+            helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f * 3, "Resuming must restore speed");
+        } finally {
+            execute(console, "fly dimension minecraft:the_nether true");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void individualPermissionsAndStatus(GameTestHelper helper) throws CommandSyntaxException {
+        ServerPlayer player = player(helper, GameType.SURVIVAL);
+        CommandSourceStack console = player.level().getServer().createCommandSourceStack();
+        UUID playerId = player.getUUID();
+        Set<String> denied = new HashSet<>();
+        PermissionEvents.ON_REQUEST.register(new PermissionEvents.OnRequest() {
+            @Override
+            public <T> T handlePermissionRequest(PermissionContext context, PermissionNode<T> permission) {
+                return playerId.equals(context.uuid()) && denied.contains(permission.key().toString())
+                        ? permission.cast(false) : null;
+            }
+        });
+        try {
+            execute(player, "fly");
+            execute(player, "fly 3");
+            execute(player, "fly fallDamage true");
+            execute(console, "fly phase global true force");
+            String status = status(player);
+            helper.assertTrue(status.contains("Server Flying: flying") && status.contains("Speed: 3.0x"),
+                    "Status must report the current state and speed");
+            helper.assertTrue(status.contains("Fall damage: enabled (personal setting)")
+                            && status.contains("Phasing: enabled (global lock), active")
+                            && status.contains("Instant stop: disabled (global default)"),
+                    "Status must identify personal, default, and locked settings");
+
+            rejects(helper, player.createCommandSourceStack(), "fly permissions speed operatorsOnly true");
+            execute(console, "fly permissions speed operatorsOnly true");
+            helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f,
+                    "Restricting speed to operators must apply immediately");
+            helper.assertTrue(ServerFlying.isPhasing(player), "Restricting speed must leave phasing available");
+            execute(console, "fly permissions phase operatorsOnly true");
+            helper.assertFalse(ServerFlying.isPhasing(player), "Restricting phasing must apply immediately");
+            helper.assertTrue(player.getAbilities().flying, "Feature restrictions must leave flight available");
+            execute(console, "fly permissions speed operatorsOnly false");
+            execute(console, "fly permissions phase operatorsOnly false");
+            helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f * 3,
+                    "Reopening speed permission must restore the saved speed");
+
+            denied.add("serverflying:speed");
+            denied.add("serverflying:phase");
+            ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(player.level().getServer());
+            helper.assertTrue(player.getAbilities().flying, "Feature permissions must leave basic flight available");
+            helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f, "Denied speed must revert to normal");
+            helper.assertFalse(ServerFlying.isPhasing(player), "A forced setting must respect the phase permission");
+            rejects(helper, player.createCommandSourceStack(), "fly 2");
+            execute(console, "fly phase global force false");
+            rejects(helper, player.createCommandSourceStack(), "fly phase true");
+
+            denied.add("serverflying:fly");
+            ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(player.level().getServer());
+            helper.assertFalse(player.getAbilities().mayfly, "Denying base flight must revoke active flight");
+            rejects(helper, player.createCommandSourceStack(), "fly");
+        } finally {
+            denied.clear();
+            execute(console, "fly permissions speed operatorsOnly false");
+            execute(console, "fly permissions phase operatorsOnly false");
+            execute(console, "fly phase global false force");
+            execute(console, "fly phase global force false");
+            execute(player, "fly fallDamage default");
+        }
+        helper.succeed();
+    }
+
+    private static String status(ServerPlayer player) throws CommandSyntaxException {
+        StringBuilder output = new StringBuilder();
+        execute(player.createCommandSourceStack().withSource(new CommandSource() {
+            @Override
+            public void sendSystemMessage(Component message) {
+                output.append(message.getString());
+            }
+
+            @Override
+            public boolean acceptsSuccess() {
+                return true;
+            }
+
+            @Override
+            public boolean acceptsFailure() {
+                return true;
+            }
+
+            @Override
+            public boolean shouldInformAdmins() {
+                return false;
+            }
+        }), "fly status");
+        return output.toString();
     }
 
     @GameTest
@@ -366,12 +600,12 @@ public class FlyGameTests {
         execute(original, "fly");
         server.getPlayerList().remove(original);
         try {
-            execute(console, "fly operatorsOnly true");
+            execute(console, "fly permissions fly operatorsOnly true");
             ServerPlayer denied = reconnect(helper, original);
             helper.assertFalse(denied.getAbilities().mayfly, "A saved toggle must not bypass current restrictions");
             server.getPlayerList().remove(denied);
         } finally {
-            execute(console, "fly operatorsOnly false");
+            execute(console, "fly permissions fly operatorsOnly false");
         }
         helper.assertFalse(reconnect(helper, original).getAbilities().mayfly, "A denied toggle must be cleared");
         helper.succeed();
@@ -432,16 +666,41 @@ public class FlyGameTests {
         try {
             FlyConfig config = new FlyConfig(path);
             UUID player = UUID.randomUUID();
-            helper.assertFalse(config.operatorsOnly(), "Flight must be public by default");
+            helper.assertFalse(config.operatorsOnly(FlightPermission.FLY), "Flight must be public by default");
+            helper.assertTrue(config.playerValue(FlightOption.SAFE_EXIT, player), "Safe phase exit must default to on");
             helper.assertFalse(config.bypassMovementChecks(), "Movement checks must remain enabled by default");
             helper.assertTrue(Files.readString(path).contains("bypassMovementChecks=false"),
                     "The movement check setting must be written to the server config");
-            Files.writeString(path, "bypassMovementChecks=true\n");
+            Files.writeString(path, """
+                    operatorsOnly=true
+                    speedOperatorsOnly=true
+                    phaseOperatorsOnly=true
+                    """);
+            config = new FlyConfig(path);
+            for (FlightPermission permission : FlightPermission.values()) {
+                helper.assertFalse(config.operatorsOnly(permission), "Legacy permission keys must have no effect");
+            }
+            Files.writeString(path, """
+                    bypassMovementChecks=true
+                    permissions.fly.operatorsOnly=true
+                    permissions.speed.operatorsOnly=true
+                    permissions.phase.operatorsOnly=false
+                    """);
             config = new FlyConfig(path);
             helper.assertTrue(config.bypassMovementChecks(), "Movement check bypass must be read from the config");
-            config.setOperatorsOnly(true);
+            helper.assertTrue(config.operatorsOnly(FlightPermission.FLY) && config.operatorsOnly(FlightPermission.SPEED),
+                    "Flight and speed operator settings must be read from the configuration");
+            helper.assertFalse(config.operatorsOnly(FlightPermission.PHASE),
+                    "The phase operator setting must be independent of flight and speed");
+            config.setMaxSpeed(3.5f);
+            config.setDimensionAllowed(Level.NETHER.identifier(), false);
             config = new FlyConfig(path);
-            helper.assertTrue(config.operatorsOnly(), "Operators-only access must survive reload");
+            helper.assertTrue(config.operatorsOnly(FlightPermission.FLY), "Operators-only access must survive reload");
+            helper.assertTrue(Files.readString(path).contains("permissions.speed.operatorsOnly=true"),
+                    "Saving must write the unified setting name");
+            helper.assertValueEqual(config.maxSpeed(), 3.5f, "The speed cap must survive reload");
+            helper.assertFalse(config.allowsDimension(Level.NETHER.identifier()), "The dimension restriction must persist");
+            helper.assertTrue(config.allowsDimension(Level.OVERWORLD.identifier()), "Unlisted dimensions must allow flight");
             helper.assertFalse(config.fallDamage(player), "Old settings files must preserve default fall immunity");
             helper.assertFalse(config.playerValue(FlightOption.PHASE, player), "Phase mode must be disabled by default");
             config.setPlayerValue(FlightOption.PHASE, player, true);
@@ -451,9 +710,16 @@ public class FlyGameTests {
             config.setGlobalValue(FlightOption.PHASE, false, true);
             config.setPlayerValue(FlightOption.INSTANT_STOP, player, false);
             config.setGlobalValue(FlightOption.INSTANT_STOP, true, true);
-            config.setOperatorsOnly(false);
+            config.setPlayerValue(FlightOption.SAFE_EXIT, player, false);
+            config.setGlobalValue(FlightOption.SAFE_EXIT, true, true);
+            config.setOperatorsOnly(FlightPermission.FLY, false);
             config = new FlyConfig(path);
-            helper.assertFalse(config.operatorsOnly(), "Public access must survive reload");
+            helper.assertFalse(config.operatorsOnly(FlightPermission.FLY), "Public access must survive reload");
+            helper.assertTrue(config.isForced(FlightOption.SAFE_EXIT) && config.playerValue(FlightOption.SAFE_EXIT, player),
+                    "The safety setting must retain its global lock after reload");
+            config.setGlobalValue(FlightOption.SAFE_EXIT, true, false);
+            helper.assertFalse(new FlyConfig(path).playerValue(FlightOption.SAFE_EXIT, player),
+                    "The safety setting must retain the saved personal override after unlocking");
             helper.assertTrue(config.forceFallDamage() && config.fallDamage(player), "The global lock must survive reload");
             helper.assertTrue(config.isForced(FlightOption.PHASE) && !config.playerValue(FlightOption.PHASE, player), "The forced global phase value must survive reload");
             helper.assertTrue(config.isForced(FlightOption.INSTANT_STOP)

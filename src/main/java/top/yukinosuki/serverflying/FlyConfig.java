@@ -7,17 +7,27 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Arrays;
 import java.util.Properties;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
+import net.fabricmc.fabric.api.permission.v1.PermissionNode;
+import net.minecraft.resources.Identifier;
 
 final class FlyConfig {
-    private static final String OPERATORS_ONLY = "operatorsOnly";
+    static final float MIN_SPEED = 0.1f;
+    static final float DEFAULT_MAX_SPEED = 100.0f;
+    private static final String MAX_SPEED = "maxSpeed";
+    private static final String DISABLED_DIMENSIONS = "disabledDimensions";
     private static final String BYPASS_MOVEMENT_CHECKS = "bypassMovementChecks";
     private static final String FALL_DAMAGE = "fallDamage";
     private static final String FORCE_FALL_DAMAGE = "forceFallDamage";
     private static final String PLAYER_FALL_DAMAGE = "fallDamage.";
     private final Path path;
     private Properties properties = new Properties();
+    private float maxSpeed = DEFAULT_MAX_SPEED;
+    private Set<String> disabledDimensions = Set.of();
 
     FlyConfig(Path path) throws IOException {
         this.path = path;
@@ -26,9 +36,10 @@ final class FlyConfig {
                 properties.load(reader);
             }
             for (String key : properties.stringPropertyNames()) {
-                if (key.equals(OPERATORS_ONLY) || key.equals(BYPASS_MOVEMENT_CHECKS) || key.equals(FALL_DAMAGE)
+                if (key.equals(BYPASS_MOVEMENT_CHECKS) || key.equals(FALL_DAMAGE)
                         || key.equals(FORCE_FALL_DAMAGE) || key.startsWith(PLAYER_FALL_DAMAGE)
-                        || FlightOption.PHASE.matches(key) || FlightOption.INSTANT_STOP.matches(key)) {
+                        || Arrays.stream(FlightPermission.values()).anyMatch(p -> p.operatorsOnlyKey.equals(key))
+                        || Arrays.stream(FlightOption.values()).anyMatch(option -> option.matches(key))) {
                     String value = properties.getProperty(key).trim();
                     if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) {
                         throw new IOException(key + " must be true or false in " + path);
@@ -37,22 +48,66 @@ final class FlyConfig {
                 }
             }
         }
+        try {
+            maxSpeed = Float.parseFloat(properties.getProperty(MAX_SPEED, Float.toString(DEFAULT_MAX_SPEED)).trim());
+            if (!(maxSpeed >= MIN_SPEED && maxSpeed <= DEFAULT_MAX_SPEED)) {
+                throw new IllegalArgumentException("maxSpeed must be between 0.1 and 100");
+            }
+            Set<String> dimensions = new TreeSet<>();
+            for (String entry : properties.getProperty(DISABLED_DIMENSIONS, "").split(",")) {
+                if (entry.isBlank()) {
+                    continue;
+                }
+                Identifier dimension = Identifier.tryParse(entry.trim());
+                if (dimension == null) {
+                    throw new IllegalArgumentException("Invalid dimension ID: " + entry.trim());
+                }
+                dimensions.add(dimension.toString());
+            }
+            disabledDimensions = Set.copyOf(dimensions);
+        } catch (IllegalArgumentException exception) {
+            throw new IOException("Invalid flight settings in " + path + ": " + exception.getMessage(), exception);
+        }
         if (!properties.containsKey(BYPASS_MOVEMENT_CHECKS)) {
             properties.setProperty(BYPASS_MOVEMENT_CHECKS, "false");
             save(properties);
         }
     }
 
-    boolean operatorsOnly() {
-        return Boolean.parseBoolean(properties.getProperty(OPERATORS_ONLY));
+    boolean operatorsOnly(FlightPermission permission) {
+        return Boolean.parseBoolean(properties.getProperty(permission.operatorsOnlyKey));
+    }
+
+    void setOperatorsOnly(FlightPermission permission, boolean value) throws IOException {
+        save(permission.operatorsOnlyKey, Boolean.toString(value));
+    }
+
+    float maxSpeed() {
+        return maxSpeed;
+    }
+
+    void setMaxSpeed(float value) throws IOException {
+        save(MAX_SPEED, Float.toString(value));
+        maxSpeed = value;
+    }
+
+    boolean allowsDimension(Identifier dimension) {
+        return !disabledDimensions.contains(dimension.toString());
+    }
+
+    void setDimensionAllowed(Identifier dimension, boolean allowed) throws IOException {
+        Set<String> updated = new TreeSet<>(disabledDimensions);
+        if (allowed) {
+            updated.remove(dimension.toString());
+        } else {
+            updated.add(dimension.toString());
+        }
+        save(DISABLED_DIMENSIONS, String.join(",", updated));
+        disabledDimensions = Set.copyOf(updated);
     }
 
     boolean bypassMovementChecks() {
         return Boolean.parseBoolean(properties.getProperty(BYPASS_MOVEMENT_CHECKS));
-    }
-
-    void setOperatorsOnly(boolean value) throws IOException {
-        save(OPERATORS_ONLY, value);
     }
 
     boolean globalFallDamage() {
@@ -64,7 +119,7 @@ final class FlyConfig {
     }
 
     boolean globalValue(FlightOption option) {
-        return Boolean.parseBoolean(properties.getProperty(option.key));
+        return Boolean.parseBoolean(properties.getProperty(option.key, Boolean.toString(option.defaultValue)));
     }
 
     boolean isForced(FlightOption option) {
@@ -79,6 +134,21 @@ final class FlyConfig {
     boolean fallDamage(UUID player) {
         String override = properties.getProperty(PLAYER_FALL_DAMAGE + player);
         return forceFallDamage() || override == null ? globalFallDamage() : Boolean.parseBoolean(override);
+    }
+
+    String source(FlightOption option, UUID player) {
+        return settingSource(isForced(option), option.playerKey(player));
+    }
+
+    String fallDamageSource(UUID player) {
+        return settingSource(forceFallDamage(), PLAYER_FALL_DAMAGE + player);
+    }
+
+    private String settingSource(boolean forced, String playerKey) {
+        if (forced) {
+            return "global lock";
+        }
+        return properties.containsKey(playerKey) ? "personal setting" : "global default";
     }
 
     void setGlobalFallDamage(boolean enabled, boolean forced) throws IOException {
@@ -98,20 +168,20 @@ final class FlyConfig {
     }
 
     void setPlayerFallDamage(UUID player, Boolean enabled) throws IOException {
-        save(PLAYER_FALL_DAMAGE + player, enabled);
+        save(PLAYER_FALL_DAMAGE + player, enabled == null ? null : enabled.toString());
     }
 
     void setPlayerValue(FlightOption option, UUID player, Boolean enabled) throws IOException {
-        save(option.playerKey(player), enabled);
+        save(option.playerKey(player), enabled == null ? null : enabled.toString());
     }
 
-    private void save(String key, Boolean value) throws IOException {
+    private void save(String key, String value) throws IOException {
         Properties updated = new Properties();
         updated.putAll(properties);
         if (value == null) {
             updated.remove(key);
         } else {
-            updated.setProperty(key, value.toString());
+            updated.setProperty(key, value);
         }
         save(updated);
     }
@@ -121,7 +191,12 @@ final class FlyConfig {
         Path temporary = Files.createTempFile(path.toAbsolutePath().getParent(), "serverflying-", ".tmp");
         try {
             try (Writer writer = Files.newBufferedWriter(temporary)) {
-                updated.store(writer, "Server Flying settings. Enable bypassMovementChecks for high-speed flight.");
+                updated.store(writer, """
+                        Server Flying settings. Enable bypassMovementChecks for high-speed flight.
+                        maxSpeed is a multiplier (0.1 to 100). disabledDimensions is a comma-separated list of dimension IDs.
+                        Operator settings use permissions.fly.operatorsOnly, permissions.speed.operatorsOnly,
+                        and permissions.phase.operatorsOnly. Safe phase exit defaults to true.
+                        """.stripTrailing());
             }
             try {
                 Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -134,20 +209,39 @@ final class FlyConfig {
         }
     }
 
+    enum FlightPermission {
+        FLY("fly"),
+        SPEED("speed"),
+        PHASE("phase");
+
+        final String key;
+        final PermissionNode<Boolean> node;
+        private final String operatorsOnlyKey;
+
+        FlightPermission(String key) {
+            this.key = key;
+            this.node = PermissionNode.of("serverflying", key);
+            this.operatorsOnlyKey = "permissions." + key + ".operatorsOnly";
+        }
+    }
+
     enum FlightOption {
-        PHASE("phase", "forcePhase", "phase mode"),
-        INSTANT_STOP("instantStop", "forceInstantStop", "instant stop");
+        PHASE("phase", "forcePhase", "phase mode", false),
+        INSTANT_STOP("instantStop", "forceInstantStop", "instant stop", false),
+        SAFE_EXIT("safeExit", "forceSafeExit", "safe phase exit", true);
 
         final String key;
         final String label;
         private final String lockKey;
         private final String playerPrefix;
+        private final boolean defaultValue;
 
-        FlightOption(String key, String lockKey, String label) {
+        FlightOption(String key, String lockKey, String label, boolean defaultValue) {
             this.key = key;
             this.lockKey = lockKey;
             this.label = label;
             this.playerPrefix = key + ".";
+            this.defaultValue = defaultValue;
         }
 
         private boolean matches(String property) {

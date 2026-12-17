@@ -11,24 +11,36 @@ import java.util.Map;
 import java.util.UUID;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
+import net.fabricmc.fabric.api.permission.v1.PermissionContextOwner;
 import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
 import net.minecraft.commands.CommandPermissionLevels;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.BooleanArgument;
+import net.minecraft.commands.arguments.DimensionArgument;
 import net.minecraft.commands.arguments.FloatArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.PermissionLevel;
 import net.minecraft.server.permissions.PermissionProviderCheck;
-import net.minecraft.server.permissions.PermissionSet;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.level.GameType;
 import top.yukinosuki.serverflying.FlyConfig.FlightOption;
+import top.yukinosuki.serverflying.FlyConfig.FlightPermission;
 
 public final class Fly {
+    private static final float VANILLA_SPEED = 0.05f;
+    private static final SimpleCommandExceptionType FLIGHT_DENIED = new SimpleCommandExceptionType(
+            Component.literal("You do not have permission to use Server Flying."));
+    private static final SimpleCommandExceptionType SPEED_DENIED = new SimpleCommandExceptionType(
+            Component.literal("You do not have permission to change flight speed."));
+    private static final SimpleCommandExceptionType PHASE_DENIED = new SimpleCommandExceptionType(
+            Component.literal("You do not have permission to use phasing."));
+    private static final SimpleCommandExceptionType DIMENSION_DENIED = new SimpleCommandExceptionType(
+            Component.literal("Server Flying is disabled in this dimension."));
     private static final SimpleCommandExceptionType OPERATORS_ONLY = new SimpleCommandExceptionType(
             Component.literal("Flight is restricted to operators."));
     private static final SimpleCommandExceptionType NOT_ENABLED = new SimpleCommandExceptionType(
@@ -50,25 +62,55 @@ public final class Fly {
 
     public void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("fly")
-                .requires(PermissionPredicates.custom(context -> !config.operatorsOnly()
-                        || context.permissionLevel().isEqualOrHigherThan(PermissionLevel.GAMEMASTERS), true))
+                .requires(PermissionPredicates.custom(context -> isOperator(context) || canUse(context), true))
                 .executes(context -> toggleFly(context.getSource()))
-                .then(Commands.argument("speed", FloatArgument.floatArg(0.1f, 100.0f))
+                .then(Commands.argument("speed", FloatArgument.floatArg(FlyConfig.MIN_SPEED, FlyConfig.DEFAULT_MAX_SPEED))
                         .executes(context -> setFlySpeed(context.getSource(),
                                 FloatArgument.getFloat(context, "speed"))))
+                .then(Commands.literal("status").executes(context -> showStatus(context.getSource())))
+                .then(Commands.literal("maxSpeed").requires(OPERATOR)
+                        .executes(context -> {
+                            context.getSource().sendSuccess(() -> Component.literal("Maximum flight speed: "
+                                    + config.maxSpeed() + "x"), false);
+                            return 1;
+                        })
+                        .then(Commands.argument("multiplier",
+                                FloatArgument.floatArg(FlyConfig.MIN_SPEED, FlyConfig.DEFAULT_MAX_SPEED))
+                                .executes(context -> setMaxSpeed(context.getSource(),
+                                        FloatArgument.getFloat(context, "multiplier")))))
+                .then(Commands.literal("dimension").requires(OPERATOR)
+                        .then(Commands.argument("dimension", DimensionArgument.dimension())
+                                .executes(context -> showDimension(context.getSource(),
+                                        DimensionArgument.getDimension(context, "dimension")))
+                                .then(Commands.argument("allowed", BooleanArgument.bool())
+                                        .executes(context -> setDimensionAllowed(context.getSource(),
+                                                DimensionArgument.getDimension(context, "dimension"),
+                                                BooleanArgument.getBool(context, "allowed"))))))
                 .then(fallDamageCommand())
                 .then(flightOptionCommand(FlightOption.PHASE))
                 .then(flightOptionCommand(FlightOption.INSTANT_STOP))
-                .then(Commands.literal("operatorsOnly")
-                        .requires(OPERATOR)
-                        .executes(context -> {
-                            context.getSource().sendSuccess(() -> Component.literal(
-                                    "Operators-only flight: " + config.operatorsOnly()), false);
-                            return 1;
-                        })
-                        .then(Commands.argument("enabled", BooleanArgument.bool())
-                                .executes(context -> setOperatorsOnly(context.getSource(),
-                                        BooleanArgument.getBool(context, "enabled"))))));
+                .then(flightOptionCommand(FlightOption.SAFE_EXIT))
+                .then(permissionCommand()));
+    }
+
+    private LiteralArgumentBuilder<CommandSourceStack> permissionCommand() {
+        LiteralArgumentBuilder<CommandSourceStack> command = Commands.literal("permissions").requires(OPERATOR);
+        for (FlightPermission permission : FlightPermission.values()) {
+            command.then(Commands.literal(permission.key).then(operatorsOnlyCommand(permission)));
+        }
+        return command;
+    }
+
+    private LiteralArgumentBuilder<CommandSourceStack> operatorsOnlyCommand(FlightPermission permission) {
+        return Commands.literal("operatorsOnly")
+                .executes(context -> {
+                    context.getSource().sendSuccess(() -> Component.literal("Operators only for "
+                            + permission.key + ": " + config.operatorsOnly(permission)), false);
+                    return 1;
+                })
+                .then(Commands.argument("enabled", BooleanArgument.bool())
+                        .executes(context -> setOperatorsOnly(context.getSource(), permission,
+                                BooleanArgument.getBool(context, "enabled"))));
     }
 
     private LiteralArgumentBuilder<CommandSourceStack> fallDamageCommand() {
@@ -125,23 +167,40 @@ public final class Fly {
                                                 BooleanArgument.getBool(context, "locked"))))));
     }
 
-    private boolean canUse(PermissionSet permissions) {
-        return !config.operatorsOnly() || CommandPermissionLevels.LEVEL_GAMEMASTERS.check(permissions);
+    private static boolean isOperator(PermissionContextOwner owner) {
+        return owner.getPermissionContext().permissionLevel().isEqualOrHigherThan(PermissionLevel.GAMEMASTERS);
+    }
+
+    private boolean canUse(PermissionContextOwner owner) {
+        return (!config.operatorsOnly(FlightPermission.FLY) || isOperator(owner))
+                && owner.checkPermission(FlightPermission.FLY.node, Boolean.TRUE);
+    }
+
+    private boolean canUseFeature(ServerPlayer player, FlightPermission permission) {
+        return player.checkPermission(permission.node, !config.operatorsOnly(permission) || isOperator(player));
     }
 
     private void requireAccess(CommandSourceStack source) throws CommandSyntaxException {
-        if (!canUse(source.permissions())) {
-            throw OPERATORS_ONLY.create();
+        if (!canUse(source)) {
+            throw (config.operatorsOnly(FlightPermission.FLY) && !isOperator(source)
+                    ? OPERATORS_ONLY : FLIGHT_DENIED).create();
         }
+    }
+
+    private boolean allowsDimension(ServerPlayer player) {
+        return config.allowsDimension(player.level().dimension().identifier());
     }
 
     private int toggleFly(CommandSourceStack source) throws CommandSyntaxException {
         requireAccess(source);
         ServerPlayer player = source.getPlayerOrException();
-        if (players.containsKey(player.getUUID())) {
+        if (player.hasAttached(SAVED_FLIGHT_SPEED)) {
             disable(player);
             source.sendSuccess(() -> Component.literal("Flying disabled!"), false);
         } else {
+            if (!allowsDimension(player)) {
+                throw DIMENSION_DENIED.create();
+            }
             float speed = player.getAbilities().getFlyingSpeed();
             player.setAttached(SAVED_FLIGHT_SPEED, speed);
             enable(player, speed);
@@ -155,10 +214,15 @@ public final class Fly {
         if (speed == null) {
             return;
         }
-        if (canUse(player.permissions())) {
-            enable(player, speed);
-        } else {
+        boolean permitted = canUse(player);
+        if (!permitted || !allowsDimension(player) || !canUseFeature(player, FlightPermission.PHASE)
+                || !config.playerValue(FlightOption.PHASE, player.getUUID())) {
+            moveToSafetyIfEnabled(player);
+        }
+        if (!permitted) {
             player.removeAttached(SAVED_FLIGHT_SPEED);
+        } else if (allowsDimension(player)) {
+            enable(player, speed);
         }
     }
 
@@ -167,7 +231,7 @@ public final class Fly {
         players.put(player.getUUID(), new FlightState(player.gameMode(), abilities.mayfly, abilities.getFlyingSpeed()));
         abilities.mayfly = true;
         abilities.flying = true;
-        abilities.setFlyingSpeed(speed);
+        abilities.setFlyingSpeed(effectiveSpeed(player, speed));
         player.resetFallDistance();
         refreshFlightOptions(player);
         player.onUpdateAbilities();
@@ -179,31 +243,116 @@ public final class Fly {
         if (previous == null) {
             return;
         }
-        if (!canUse(player.permissions())) {
+        if (!canUse(player)) {
             disable(player);
+            return;
+        }
+        if (!allowsDimension(player)) {
+            clearAbilities(player);
             return;
         }
         Abilities abilities = player.getAbilities();
         players.put(id, new FlightState(player.gameMode(), abilities.mayfly, previous.speedBefore()));
         abilities.mayfly = true;
         abilities.flying = wasFlying || player.isSpectator();
-        abilities.setFlyingSpeed(player.getAttachedOrThrow(SAVED_FLIGHT_SPEED));
+        abilities.setFlyingSpeed(effectiveSpeed(player, player.getAttachedOrThrow(SAVED_FLIGHT_SPEED)));
         refreshFlightOptions(player);
     }
 
     private int setFlySpeed(CommandSourceStack source, float speed) throws CommandSyntaxException {
         requireAccess(source);
         ServerPlayer player = source.getPlayerOrException();
+        if (!canUseFeature(player, FlightPermission.SPEED)) {
+            throw SPEED_DENIED.create();
+        }
+        if (!allowsDimension(player)) {
+            throw DIMENSION_DENIED.create();
+        }
         if (!players.containsKey(player.getUUID())) {
             throw NOT_ENABLED.create();
         }
-        // User-facing values are multiples of vanilla's default flight speed.
-        float flyingSpeed = 0.05f * speed;
+        if (speed > config.maxSpeed()) {
+            throw new SimpleCommandExceptionType(Component.literal(
+                    "This server limits flight speed to " + config.maxSpeed() + "x.")).create();
+        }
+        float flyingSpeed = VANILLA_SPEED * speed;
         player.setAttached(SAVED_FLIGHT_SPEED, flyingSpeed);
         player.getAbilities().setFlyingSpeed(flyingSpeed);
         player.onUpdateAbilities();
         source.sendSuccess(() -> Component.literal("Flying speed set to " + speed + "x!"), false);
         return 1;
+    }
+
+    private float effectiveSpeed(ServerPlayer player, float savedSpeed) {
+        float permittedSpeed = canUseFeature(player, FlightPermission.SPEED) ? savedSpeed : VANILLA_SPEED;
+        return Math.clamp(permittedSpeed, VANILLA_SPEED * FlyConfig.MIN_SPEED, VANILLA_SPEED * config.maxSpeed());
+    }
+
+    private int setMaxSpeed(CommandSourceStack source, float speed) throws CommandSyntaxException {
+        try {
+            config.setMaxSpeed(speed);
+        } catch (IOException exception) {
+            ServerFlying.LOGGER.error("Could not save the maximum flight speed", exception);
+            throw SAVE_FAILED.create();
+        }
+        tick(source.getServer());
+        source.sendSuccess(() -> Component.literal("Maximum flight speed set to " + speed + "x."), true);
+        return 1;
+    }
+
+    private int showDimension(CommandSourceStack source, ServerLevel level) {
+        Identifier id = level.dimension().identifier();
+        source.sendSuccess(() -> Component.literal("Server Flying in " + id + ": "
+                + enabledText(config.allowsDimension(id))), false);
+        return 1;
+    }
+
+    private int setDimensionAllowed(CommandSourceStack source, ServerLevel level, boolean allowed)
+            throws CommandSyntaxException {
+        Identifier id = level.dimension().identifier();
+        try {
+            config.setDimensionAllowed(id, allowed);
+        } catch (IOException exception) {
+            ServerFlying.LOGGER.error("Could not save the Server Flying setting for {}", id, exception);
+            throw SAVE_FAILED.create();
+        }
+        tick(source.getServer());
+        source.sendSuccess(() -> Component.literal("Server Flying in " + id + ": " + enabledText(allowed)), true);
+        return 1;
+    }
+
+    private int showStatus(CommandSourceStack source) throws CommandSyntaxException {
+        ServerPlayer player = source.getPlayerOrException();
+        UUID id = player.getUUID();
+        Abilities abilities = player.getAbilities();
+        Float savedSpeed = player.getAttached(SAVED_FLIGHT_SPEED);
+        String state = players.containsKey(id) ? (abilities.flying ? "flying" : "enabled (grounded)")
+                : savedSpeed != null ? "paused" : "disabled";
+        source.sendSuccess(() -> Component.literal("Server Flying: " + state
+                + "\nSpeed: " + speedMultiplier(abilities.getFlyingSpeed()) + "x (server maximum "
+                + config.maxSpeed() + "x)" + (savedSpeed == null ? "" : ", saved " + speedMultiplier(savedSpeed) + "x")
+                + "\nDimension: " + player.level().dimension().identifier() + " ("
+                + (allowsDimension(player) ? "allowed" : "disabled") + ")"
+                + "\nFall damage: " + enabledText(config.fallDamage(id)) + " (" + config.fallDamageSource(id) + ")"
+                + "\nPhasing: " + enabledText(config.playerValue(FlightOption.PHASE, id)) + " ("
+                + config.source(FlightOption.PHASE, id) + "), " + (ServerFlying.isPhasing(player) ? "active" : "inactive")
+                + "\nInstant stop: " + enabledText(config.playerValue(FlightOption.INSTANT_STOP, id)) + " ("
+                + config.source(FlightOption.INSTANT_STOP, id) + "), "
+                + (ServerFlying.isInstantStopActive(player) ? "active" : "inactive")
+                + "\nSafe phase exit: " + enabledText(config.playerValue(FlightOption.SAFE_EXIT, id)) + " ("
+                + config.source(FlightOption.SAFE_EXIT, id) + ")"
+                + "\nPermissions: fly " + enabledText(canUse(player))
+                + ", speed " + enabledText(canUseFeature(player, FlightPermission.SPEED))
+                + ", phase " + enabledText(canUseFeature(player, FlightPermission.PHASE))), false);
+        return 1;
+    }
+
+    private static float speedMultiplier(float speed) {
+        return Math.round(speed / VANILLA_SPEED * 1000) / 1000.0f;
+    }
+
+    private static String enabledText(boolean value) {
+        return value ? "enabled" : "disabled";
     }
 
     private int setPlayerFallDamage(CommandSourceStack source, Boolean enabled) throws CommandSyntaxException {
@@ -249,6 +398,9 @@ public final class Fly {
                     "The server has locked Server Flying " + option.label + " for all players.")).create();
         }
         ServerPlayer player = source.getPlayerOrException();
+        if (option == FlightOption.PHASE && !canUseFeature(player, FlightPermission.PHASE)) {
+            throw PHASE_DENIED.create();
+        }
         try {
             config.setPlayerValue(option, player.getUUID(), enabled);
         } catch (IOException exception) {
@@ -295,10 +447,21 @@ public final class Fly {
                 && player.getAbilities().flying;
     }
 
+    void moveToSafetyIfEnabled(ServerPlayer player) {
+        if (config.playerValue(FlightOption.SAFE_EXIT, player.getUUID())) {
+            PhaseExit.moveToSafety(player);
+        }
+    }
+
     private void refreshFlightOptions(ServerPlayer player) {
         UUID id = player.getUUID();
-        boolean canFly = players.containsKey(id) && canUse(player.permissions());
-        syncFlightOption(player, ServerFlying.ACTIVE_PHASE, canFly && config.playerValue(FlightOption.PHASE, id));
+        boolean canFly = players.containsKey(id) && allowsDimension(player) && canUse(player);
+        boolean phase = canFly && canUseFeature(player, FlightPermission.PHASE)
+                && config.playerValue(FlightOption.PHASE, id);
+        if (!phase && ServerFlying.isPhasing(player)) {
+            moveToSafetyIfEnabled(player);
+        }
+        syncFlightOption(player, ServerFlying.ACTIVE_PHASE, phase);
         syncFlightOption(player, ServerFlying.ACTIVE_INSTANT_STOP,
                 canFly && config.playerValue(FlightOption.INSTANT_STOP, id));
     }
@@ -309,12 +472,13 @@ public final class Fly {
         }
     }
 
-    private int setOperatorsOnly(CommandSourceStack source, boolean enabled) throws CommandSyntaxException {
+    private int setOperatorsOnly(CommandSourceStack source, FlightPermission permission, boolean enabled)
+            throws CommandSyntaxException {
         if (!OPERATOR.test(source)) {
             throw OPERATORS_ONLY.create();
         }
         try {
-            config.setOperatorsOnly(enabled);
+            config.setOperatorsOnly(permission, enabled);
         } catch (IOException exception) {
             ServerFlying.LOGGER.error("Could not save Server Flying configuration", exception);
             source.sendFailure(Component.literal("Could not save flight access settings. Check the server log."));
@@ -322,12 +486,12 @@ public final class Fly {
         }
         MinecraftServer server = source.getServer();
         tick(server);
-        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            server.getCommands().sendCommands(player);
+        if (permission == FlightPermission.FLY) {
+            for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                server.getCommands().sendCommands(player);
+            }
         }
-        source.sendSuccess(() -> Component.literal(enabled
-                ? "Flight is now restricted to operators."
-                : "Flight is now available to everyone."), true);
+        source.sendSuccess(() -> Component.literal("Operators only for " + permission.key + ": " + enabled), true);
         return 1;
     }
 
@@ -337,9 +501,8 @@ public final class Fly {
     }
 
     void leave(ServerPlayer player) {
-        if (players.containsKey(player.getUUID()) && !canUse(player.permissions())) {
-            player.removeAttached(SAVED_FLIGHT_SPEED);
-        }
+        // Login rechecks the saved flight and can relocate a player who logged out inside a block.
+        syncFlightOption(player, ServerFlying.ACTIVE_PHASE, false);
         clearAbilities(player);
     }
 
@@ -369,8 +532,31 @@ public final class Fly {
 
     void tick(MinecraftServer server) {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (players.containsKey(player.getUUID()) && !canUse(player.permissions())) {
-                disable(player);
+            reconcileFlight(player);
+        }
+    }
+
+    private void reconcileFlight(ServerPlayer player) {
+        Float savedSpeed = player.getAttached(SAVED_FLIGHT_SPEED);
+        if (savedSpeed == null) {
+            return;
+        }
+        if (!canUse(player)) {
+            disable(player);
+        } else if (!allowsDimension(player)) {
+            if (players.containsKey(player.getUUID())) {
+                clearAbilities(player);
+                player.sendSystemMessage(Component.literal("Server Flying paused in this dimension."));
+            }
+        } else if (!players.containsKey(player.getUUID())) {
+            enable(player, savedSpeed);
+            player.sendSystemMessage(Component.literal("Server Flying resumed."));
+        } else {
+            refreshFlightOptions(player);
+            float speed = effectiveSpeed(player, savedSpeed);
+            if (player.getAbilities().getFlyingSpeed() != speed) {
+                player.getAbilities().setFlyingSpeed(speed);
+                player.onUpdateAbilities();
             }
         }
     }

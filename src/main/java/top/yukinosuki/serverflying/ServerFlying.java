@@ -40,6 +40,12 @@ public class ServerFlying implements ModInitializer {
         return hasFlyingOption(player, ACTIVE_PHASE);
     }
 
+    public static void beforeLanding(ServerPlayer player) {
+        if (fly != null && isPhasing(player)) {
+            fly.moveToSafetyIfEnabled(player);
+        }
+    }
+
     public static boolean isInstantStopActive(Player player) {
         return hasFlyingOption(player, ACTIVE_INSTANT_STOP);
     }
