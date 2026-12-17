@@ -6,7 +6,6 @@ import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentSyncPredicate;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
-import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -78,11 +77,6 @@ public class ServerFlying implements ModInitializer {
         });
         ServerPlayerEvents.JOIN.register(fly::restore);
         ServerPlayerEvents.LEAVE.register(fly::leave);
-        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
-            if (entity instanceof ServerPlayer player) {
-                fly.rememberFlightAtDeath(player);
-            }
-        });
         ServerPlayerEvents.AFTER_RESPAWN.register(fly::restoreAfterRespawn);
         ServerTickEvents.END_SERVER_TICK.register(fly::tick);
         ServerLifecycleEvents.SERVER_STOPPING.register(fly::stop);

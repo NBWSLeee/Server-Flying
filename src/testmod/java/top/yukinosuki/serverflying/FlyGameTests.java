@@ -553,24 +553,24 @@ public class FlyGameTests {
     }
 
     @GameTest
-    public void respawnRestoresActiveFlightAndSpeed(GameTestHelper helper) throws CommandSyntaxException {
+    public void respawnKeepsFlightAvailableAndRestoresSpeed(GameTestHelper helper) throws CommandSyntaxException {
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
         EmbeddedChannel channel = new EmbeddedChannel(connection);
         ServerPlayer original = join(helper, new GameProfile(UUID.randomUUID(), "FlyTest"), Optional.empty(), connection);
         original.setGameMode(GameType.SURVIVAL);
         execute(original, "fly");
         execute(original, "fly 3");
+        helper.assertTrue(original.getAbilities().flying, "The player must be flying before death");
         original.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
         original.kill(original.level());
         helper.assertTrue(original.isDeadOrDying(), "The player must die before the respawn request");
-        original.connection.handlePlayerAbilities(new ServerboundPlayerAbilitiesPacket(new Abilities()));
         original.connection.handleClientCommand(new ServerboundClientCommandPacket(
                 ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
         ServerPlayer respawned = original.connection.player;
         cleanup(helper, respawned);
         helper.assertTrue(respawned != original, "The respawn request must replace the dead player");
-        helper.assertTrue(respawned.getAbilities().mayfly && respawned.getAbilities().flying,
-                "Respawning must restore the flight state recorded at death");
+        helper.assertTrue(respawned.getAbilities().mayfly, "Respawning must keep the flight toggle enabled");
+        helper.assertFalse(respawned.getAbilities().flying, "A player who died in flight must respawn grounded");
         helper.assertValueEqual(respawned.getAbilities().getFlyingSpeed(), 0.05f * 3, "Respawning must restore mod speed");
 
         channel.runPendingTasks();
@@ -584,8 +584,13 @@ public class FlyGameTests {
             }
         }
         helper.assertTrue(abilitiesAfterRespawn != null && abilitiesAfterRespawn.canFly()
-                        && abilitiesAfterRespawn.isFlying() && abilitiesAfterRespawn.getFlyingSpeed() == 0.05f * 3,
-                "The client must receive the restored flight state and speed after the respawn packet");
+                        && !abilitiesAfterRespawn.isFlying() && abilitiesAfterRespawn.getFlyingSpeed() == 0.05f * 3,
+                "The client must receive flight permission and speed without active flight after respawn");
+
+        Abilities takeoff = new Abilities();
+        takeoff.flying = true;
+        respawned.connection.handlePlayerAbilities(new ServerboundPlayerAbilitiesPacket(takeoff));
+        helper.assertTrue(respawned.getAbilities().flying, "The player must be able to take off after respawn");
         execute(respawned, "fly");
         helper.assertFalse(respawned.getAbilities().mayfly, "The first toggle after respawn must disable flight");
         helper.assertValueEqual(respawned.getAbilities().getFlyingSpeed(), 0.05f,

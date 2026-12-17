@@ -53,8 +53,6 @@ public final class Fly {
             CommandPermissionLevels.LEVEL_GAMEMASTERS);
     private static final AttachmentType<Float> SAVED_FLIGHT_SPEED = AttachmentRegistry.createPersistent(
             Identifier.fromNamespaceAndPath("serverflying", "flight"), Codec.FLOAT.fieldOf("speed").codec());
-    private static final AttachmentType<Boolean> FLYING_AT_DEATH = AttachmentRegistry.create(
-            Identifier.fromNamespaceAndPath("serverflying", "flying_at_death"));
     private final Map<UUID, FlightState> players = new HashMap<>();
     private final FlyConfig config;
 
@@ -228,12 +226,6 @@ public final class Fly {
         }
     }
 
-    void rememberFlightAtDeath(ServerPlayer player) {
-        if (players.containsKey(player.getUUID())) {
-            player.setAttached(FLYING_AT_DEATH, player.getAbilities().flying);
-        }
-    }
-
     void restoreAfterRespawn(ServerPlayer oldPlayer, ServerPlayer newPlayer, boolean alive) {
         players.remove(oldPlayer.getUUID());
         Float speed = oldPlayer.getAttached(SAVED_FLIGHT_SPEED);
@@ -243,11 +235,7 @@ public final class Fly {
         if (canUse(newPlayer)) {
             newPlayer.setAttached(SAVED_FLIGHT_SPEED, speed);
             if (allowsDimension(newPlayer)) {
-                boolean flying = oldPlayer.getAbilities().flying;
-                if (!alive) {
-                    flying = oldPlayer.getAttachedOrElse(FLYING_AT_DEATH, flying);
-                }
-                enable(newPlayer, speed, flying);
+                enable(newPlayer, speed, alive && oldPlayer.getAbilities().flying);
                 return;
             }
         } else {
