@@ -29,21 +29,25 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.Connection;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.common.ServerboundClientInformationPacket;
 import net.minecraft.network.protocol.game.ClientboundCommandsPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerAbilitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerAbilitiesPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.server.players.NameAndId;
+import net.minecraft.server.rcon.RconConsoleSource;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Abilities;
@@ -58,6 +62,99 @@ import top.yukinosuki.serverflying.FlyConfig.FlightOption;
 import top.yukinosuki.serverflying.FlyConfig.FlightPermission;
 
 public class FlyGameTests {
+    @GameTest
+    public void flightFeedbackUsesEachPlayersLanguage(GameTestHelper helper) throws CommandSyntaxException {
+        PositionTest player = positionTest(helper);
+        String[][] languages = {
+                {"en_us", "Flying enabled!", "Server Flying: flying"},
+                {"zh_cn", "已开启飞行！", "飞行状态：正在飞行"},
+                {"zh_tw", "已開啟飛行！", "飛行狀態：正在飛行"},
+                {"ja_jp", "飛行を有効にしました。", "飛行状態：飛行中"},
+                {"ko_kr", "비행을 활성화했습니다.", "비행 상태: 비행 중"},
+                {"fr_fr", "Flying enabled!", "Server Flying: flying"}
+        };
+        for (String[] language : languages) {
+            setClientLanguage(player.player(), language[0]);
+            execute(player.player(), "fly");
+            helper.assertValueEqual(systemMessage(player).getString(), language[1], "Flight feedback for " + language[0]);
+            execute(player.player(), "fly status");
+            helper.assertTrue(systemMessage(player).getString().contains(language[2]), "Flight status for " + language[0]);
+            execute(player.player(), "fly");
+            systemMessage(player);
+        }
+
+        setClientLanguage(player.player(), "zh_cn");
+        player.player().level().getServer().getCommands().performPrefixedCommand(
+                player.player().createCommandSourceStack(), "fly 2");
+        helper.assertValueEqual(systemMessage(player).getString(), "请先用 /fly 开启飞行，再调整速度。",
+                "Command errors must use the player's language");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void adminFeedbackUsesRecipientLanguages(GameTestHelper helper) {
+        PositionTest chinese = positionTest(helper);
+        PositionTest japanese = positionTest(helper);
+        MinecraftServer server = helper.getLevel().getServer();
+        NameAndId chineseId = chinese.player().nameAndId();
+        NameAndId japaneseId = japanese.player().nameAndId();
+        setClientLanguage(chinese.player(), "zh_cn");
+        setClientLanguage(japanese.player(), "ja_jp");
+        server.getPlayerList().op(chineseId, Optional.of(LevelBasedPermissionSet.GAMEMASTER), Optional.empty());
+        server.getPlayerList().op(japaneseId, Optional.of(LevelBasedPermissionSet.GAMEMASTER), Optional.empty());
+        try {
+            server.getCommands().performPrefixedCommand(chinese.player().createCommandSourceStack(), "fly maxSpeed 100");
+            helper.assertTrue(systemMessage(chinese).getString().contains("飞行速度上限已设为 100.0 倍。"),
+                    "Chinese operator must receive localized feedback");
+            helper.assertTrue(systemMessage(japanese).getString().contains("飛行速度の上限を 100.0 倍に設定しました。"),
+                    "Japanese operator must receive localized feedback from the same command");
+            helper.assertValueEqual(Messages.message("speed.maximum_set", 100.0f).getString(),
+                    "Maximum flight speed set to 100.0x.", "Console feedback must have an English fallback");
+        } finally {
+            server.getPlayerList().deop(chineseId);
+            server.getPlayerList().deop(japaneseId);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void languageCommandsKeepPlayerAndConsolePreferencesIndependent(GameTestHelper helper)
+            throws CommandSyntaxException {
+        PositionTest test = positionTest(helper);
+        ServerPlayer player = test.player();
+        MinecraftServer server = player.level().getServer();
+        RconConsoleSource console = new RconConsoleSource(server);
+        setClientLanguage(player, "zh_cn");
+        rejects(helper, player.createCommandSourceStack(), "fly language server ko_kr");
+        rejects(helper, player.createCommandSourceStack(), "fly language fr_fr");
+        try {
+            execute(player, "fly language ja_jp");
+            helper.assertValueEqual(systemMessage(test).getString(), "Server Flying のメッセージ言語：ja_jp。",
+                    "The language change must be confirmed in the player's chosen language");
+            execute(console.createCommandSourceStack(), "fly language server ko_kr");
+            helper.assertValueEqual(console.getCommandResponse(), "Server Flying 콘솔 언어: ko_kr.",
+                    "The console must use its own language preference");
+
+            execute(player, "fly language");
+            helper.assertValueEqual(systemMessage(test).getString(), "Server Flying のメッセージ言語：ja_jp。",
+                    "Changing the console language must leave the player's preference in effect");
+            execute(player, "fly language default");
+            helper.assertValueEqual(systemMessage(test).getString(), "Server Flying 跟随游戏语言（当前使用 zh_cn）。",
+                    "Resetting a player preference must resume following the client's language");
+            console.prepareForCommand();
+            execute(console.createCommandSourceStack(), "fly maxSpeed");
+            helper.assertValueEqual(console.getCommandResponse(), "비행 속도 상한: 100.0배",
+                    "Resetting a player preference must leave the console's language in effect");
+        } finally {
+            execute(player, "fly language default");
+            console.prepareForCommand();
+            execute(console.createCommandSourceStack(), "fly language server default");
+        }
+        helper.assertValueEqual(console.getCommandResponse(), "Server Flying console uses its default language (en_us).",
+                "Resetting the console language must restore its English default");
+        helper.succeed();
+    }
+
     @GameTest
     public void multiplayerFlightIsIndependent(GameTestHelper helper) throws CommandSyntaxException {
         ServerPlayer alice = player(helper, GameType.SURVIVAL);
@@ -738,6 +835,16 @@ public class FlyGameTests {
         try {
             FlyConfig config = new FlyConfig(path);
             UUID player = UUID.randomUUID();
+            config.setServerLanguage("ko_kr");
+            config.setPlayerLanguage(player, "ja_jp");
+            config = new FlyConfig(path);
+            helper.assertValueEqual(config.serverLanguage(), "ko_kr", "Console language must survive config reload");
+            helper.assertValueEqual(config.playerLanguage(player), "ja_jp", "Player language must survive config reload");
+            config.setServerLanguage(null);
+            config.setPlayerLanguage(player, null);
+            config = new FlyConfig(path);
+            helper.assertTrue(config.serverLanguage() == null && config.playerLanguage(player) == null,
+                    "Reset language defaults must survive config reload");
             helper.assertFalse(config.operatorsOnly(FlightPermission.FLY), "Flight must be public by default");
             helper.assertTrue(config.playerValue(FlightOption.SAFE_EXIT, player), "Safe phase exit must default to on");
             helper.assertFalse(Files.readString(path).contains("bypassMovementChecks"),
@@ -880,6 +987,26 @@ public class FlyGameTests {
     }
 
     private record PositionTest(ServerPlayer player, EmbeddedChannel channel) {
+    }
+
+    private static void setClientLanguage(ServerPlayer player, String language) {
+        ClientInformation current = player.clientInformation();
+        player.connection.handleClientInformation(new ServerboundClientInformationPacket(new ClientInformation(
+                language, current.viewDistance(), current.chatVisibility(), current.chatColors(),
+                current.modelCustomisation(), current.mainHand(), current.textFilteringEnabled(),
+                current.allowsListing(), current.particleStatus())));
+    }
+
+    private static Component systemMessage(PositionTest test) {
+        EmbeddedChannel channel = test.channel();
+        channel.runPendingTasks();
+        Component message = Component.empty();
+        for (Object packet = channel.readOutbound(); packet != null; packet = channel.readOutbound()) {
+            if (packet instanceof ClientboundSystemChatPacket chat) {
+                message = chat.content();
+            }
+        }
+        return message;
     }
 
     private static void cleanup(GameTestHelper helper, ServerPlayer player) {

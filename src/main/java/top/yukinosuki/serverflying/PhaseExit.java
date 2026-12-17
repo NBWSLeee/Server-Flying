@@ -2,7 +2,6 @@ package top.yukinosuki.serverflying;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
@@ -40,7 +39,7 @@ final class PhaseExit {
         }
         player.setDeltaMovement(Vec3.ZERO);
         player.resetFallDistance();
-        player.sendSystemMessage(Component.literal("Moved to a clear position before turning off phasing."));
+        player.sendSystemMessage(Messages.message("flight.safe_exit"));
     }
 
     private static Vec3 findLanding(ServerPlayer player, ServerLevel level, Vec3 origin) {

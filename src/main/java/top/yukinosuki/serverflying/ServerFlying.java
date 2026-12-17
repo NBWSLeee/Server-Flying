@@ -26,7 +26,12 @@ public class ServerFlying implements ModInitializer {
     static final AttachmentType<Boolean> ACTIVE_INSTANT_STOP = AttachmentRegistry.<Boolean>builder()
             .syncWith(ByteBufCodecs.BOOL, AttachmentSyncPredicate.targetOnly())
             .buildAndRegister(Identifier.fromNamespaceAndPath("serverflying", "active_instant_stop"));
+    private static FlyConfig config;
     private static Fly fly;
+
+    static FlyConfig config() {
+        return config;
+    }
 
     public static boolean takesFallDamage(ServerPlayer player) {
         return fly != null && fly.takesFallDamage(player);
@@ -68,7 +73,8 @@ public class ServerFlying implements ModInitializer {
     @Override
     public void onInitialize() {
         try {
-            fly = new Fly(new FlyConfig(FabricLoader.getInstance().getConfigDir().resolve("serverflying.properties")));
+            config = new FlyConfig(FabricLoader.getInstance().getConfigDir().resolve("serverflying.properties"));
+            fly = new Fly(config);
         } catch (IOException exception) {
             throw new IllegalStateException("Could not load Server Flying configuration", exception);
         }

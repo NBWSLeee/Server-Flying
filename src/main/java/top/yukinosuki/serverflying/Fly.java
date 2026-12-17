@@ -1,9 +1,11 @@
 package top.yukinosuki.serverflying;
 
+import static top.yukinosuki.serverflying.Messages.error;
+import static top.yukinosuki.serverflying.Messages.message;
+
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
-import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
 import com.mojang.serialization.Codec;
 import java.io.IOException;
 import java.util.HashMap;
@@ -33,22 +35,6 @@ import top.yukinosuki.serverflying.FlyConfig.FlightPermission;
 
 public final class Fly {
     private static final float VANILLA_SPEED = 0.05f;
-    private static final SimpleCommandExceptionType FLIGHT_DENIED = new SimpleCommandExceptionType(
-            Component.literal("You do not have permission to use Server Flying."));
-    private static final SimpleCommandExceptionType SPEED_DENIED = new SimpleCommandExceptionType(
-            Component.literal("You do not have permission to change flight speed."));
-    private static final SimpleCommandExceptionType PHASE_DENIED = new SimpleCommandExceptionType(
-            Component.literal("You do not have permission to use phasing."));
-    private static final SimpleCommandExceptionType DIMENSION_DENIED = new SimpleCommandExceptionType(
-            Component.literal("Server Flying is disabled in this dimension."));
-    private static final SimpleCommandExceptionType OPERATORS_ONLY = new SimpleCommandExceptionType(
-            Component.literal("Flight is restricted to operators."));
-    private static final SimpleCommandExceptionType NOT_ENABLED = new SimpleCommandExceptionType(
-            Component.literal("Enable flight with /fly before setting its speed."));
-    private static final SimpleCommandExceptionType SAVE_FAILED = new SimpleCommandExceptionType(
-            Component.literal("Could not save Server Flying settings. Check the server log."));
-    private static final SimpleCommandExceptionType FALL_DAMAGE_LOCKED = new SimpleCommandExceptionType(
-            Component.literal("The server has locked Server Flying fall damage for all players."));
     private static final PermissionProviderCheck<CommandSourceStack> OPERATOR = new PermissionProviderCheck<>(
             CommandPermissionLevels.LEVEL_GAMEMASTERS);
     private static final AttachmentType<Float> SAVED_FLIGHT_SPEED = AttachmentRegistry.createPersistent(
@@ -68,10 +54,11 @@ public final class Fly {
                         .executes(context -> setFlySpeed(context.getSource(),
                                 FloatArgument.getFloat(context, "speed"))))
                 .then(Commands.literal("status").executes(context -> showStatus(context.getSource())))
+                .then(languageOptions(Commands.literal("language"), false)
+                        .then(languageOptions(Commands.literal("server").requires(OPERATOR), true)))
                 .then(Commands.literal("maxSpeed").requires(OPERATOR)
                         .executes(context -> {
-                            context.getSource().sendSuccess(() -> Component.literal("Maximum flight speed: "
-                                    + config.maxSpeed() + "x"), false);
+                            context.getSource().sendSuccess(() -> message("speed.maximum", config.maxSpeed()), false);
                             return 1;
                         })
                         .then(Commands.argument("multiplier",
@@ -93,6 +80,44 @@ public final class Fly {
                 .then(permissionCommand()));
     }
 
+    private LiteralArgumentBuilder<CommandSourceStack> languageOptions(
+            LiteralArgumentBuilder<CommandSourceStack> command, boolean server) {
+        command.executes(context -> showLanguage(context.getSource(), server));
+        command.then(Commands.literal("default")
+                .executes(context -> setLanguage(context.getSource(), server, null)));
+        for (String language : Messages.supportedLanguages()) {
+            command.then(Commands.literal(language)
+                    .executes(context -> setLanguage(context.getSource(), server, language)));
+        }
+        return command;
+    }
+
+    private int showLanguage(CommandSourceStack source, boolean server) throws CommandSyntaxException {
+        if (server) {
+            source.sendSuccess(() -> message(config.serverLanguage() == null ? "language.server_default" : "language.server",
+                    Messages.serverLanguage()), false);
+        } else {
+            ServerPlayer player = source.getPlayerOrException();
+            source.sendSuccess(() -> message(config.playerLanguage(player.getUUID()) == null
+                    ? "language.player_default" : "language.player", Messages.playerLanguage(player)), false);
+        }
+        return 1;
+    }
+
+    private int setLanguage(CommandSourceStack source, boolean server, String language) throws CommandSyntaxException {
+        try {
+            if (server) {
+                config.setServerLanguage(language);
+            } else {
+                config.setPlayerLanguage(source.getPlayerOrException().getUUID(), language);
+            }
+        } catch (IOException exception) {
+            ServerFlying.LOGGER.error("Could not save the Server Flying language preference", exception);
+            throw error("save_failed");
+        }
+        return showLanguage(source, server);
+    }
+
     private LiteralArgumentBuilder<CommandSourceStack> permissionCommand() {
         LiteralArgumentBuilder<CommandSourceStack> command = Commands.literal("permissions").requires(OPERATOR);
         for (FlightPermission permission : FlightPermission.values()) {
@@ -104,8 +129,9 @@ public final class Fly {
     private LiteralArgumentBuilder<CommandSourceStack> operatorsOnlyCommand(FlightPermission permission) {
         return Commands.literal("operatorsOnly")
                 .executes(context -> {
-                    context.getSource().sendSuccess(() -> Component.literal("Operators only for "
-                            + permission.key + ": " + config.operatorsOnly(permission)), false);
+                    context.getSource().sendSuccess(() -> message("permission.operators_only",
+                            message("permission." + permission.key), enabledText(config.operatorsOnly(permission))),
+                            false);
                     return 1;
                 })
                 .then(Commands.argument("enabled", BooleanArgument.bool())
@@ -182,8 +208,8 @@ public final class Fly {
 
     private void requireAccess(CommandSourceStack source) throws CommandSyntaxException {
         if (!canUse(source)) {
-            throw (config.operatorsOnly(FlightPermission.FLY) && !isOperator(source)
-                    ? OPERATORS_ONLY : FLIGHT_DENIED).create();
+            throw error(config.operatorsOnly(FlightPermission.FLY) && !isOperator(source)
+                    ? "operators_only" : "flight_denied");
         }
     }
 
@@ -196,15 +222,15 @@ public final class Fly {
         ServerPlayer player = source.getPlayerOrException();
         if (player.hasAttached(SAVED_FLIGHT_SPEED)) {
             disable(player);
-            source.sendSuccess(() -> Component.literal("Flying disabled!"), false);
+            source.sendSuccess(() -> message("flight.disabled"), false);
         } else {
             if (!allowsDimension(player)) {
-                throw DIMENSION_DENIED.create();
+                throw error("dimension_denied");
             }
             float speed = player.getAbilities().getFlyingSpeed();
             player.setAttached(SAVED_FLIGHT_SPEED, speed);
             enable(player, speed, true);
-            source.sendSuccess(() -> Component.literal("Flying enabled!"), false);
+            source.sendSuccess(() -> message("flight.enabled"), false);
         }
         return 1;
     }
@@ -281,23 +307,22 @@ public final class Fly {
         requireAccess(source);
         ServerPlayer player = source.getPlayerOrException();
         if (!canUseFeature(player, FlightPermission.SPEED)) {
-            throw SPEED_DENIED.create();
+            throw error("speed_denied");
         }
         if (!allowsDimension(player)) {
-            throw DIMENSION_DENIED.create();
+            throw error("dimension_denied");
         }
         if (!players.containsKey(player.getUUID())) {
-            throw NOT_ENABLED.create();
+            throw error("enable_flight");
         }
         if (speed > config.maxSpeed()) {
-            throw new SimpleCommandExceptionType(Component.literal(
-                    "This server limits flight speed to " + config.maxSpeed() + "x.")).create();
+            throw error("speed_limit", config.maxSpeed());
         }
         float flyingSpeed = VANILLA_SPEED * speed;
         player.setAttached(SAVED_FLIGHT_SPEED, flyingSpeed);
         player.getAbilities().setFlyingSpeed(flyingSpeed);
         player.onUpdateAbilities();
-        source.sendSuccess(() -> Component.literal("Flying speed set to " + speed + "x!"), false);
+        source.sendSuccess(() -> message("speed.set", speed), false);
         return 1;
     }
 
@@ -311,17 +336,16 @@ public final class Fly {
             config.setMaxSpeed(speed);
         } catch (IOException exception) {
             ServerFlying.LOGGER.error("Could not save the maximum flight speed", exception);
-            throw SAVE_FAILED.create();
+            throw error("save_failed");
         }
         tick(source.getServer());
-        source.sendSuccess(() -> Component.literal("Maximum flight speed set to " + speed + "x."), true);
+        source.sendSuccess(() -> message("speed.maximum_set", speed), true);
         return 1;
     }
 
     private int showDimension(CommandSourceStack source, ServerLevel level) {
         Identifier id = level.dimension().identifier();
-        source.sendSuccess(() -> Component.literal("Server Flying in " + id + ": "
-                + enabledText(config.allowsDimension(id))), false);
+        source.sendSuccess(() -> message("dimension.setting", id.toString(), enabledText(config.allowsDimension(id))), false);
         return 1;
     }
 
@@ -332,10 +356,10 @@ public final class Fly {
             config.setDimensionAllowed(id, allowed);
         } catch (IOException exception) {
             ServerFlying.LOGGER.error("Could not save the Server Flying setting for {}", id, exception);
-            throw SAVE_FAILED.create();
+            throw error("save_failed");
         }
         tick(source.getServer());
-        source.sendSuccess(() -> Component.literal("Server Flying in " + id + ": " + enabledText(allowed)), true);
+        source.sendSuccess(() -> message("dimension.setting", id.toString(), enabledText(allowed)), true);
         return 1;
     }
 
@@ -344,24 +368,30 @@ public final class Fly {
         UUID id = player.getUUID();
         Abilities abilities = player.getAbilities();
         Float savedSpeed = player.getAttached(SAVED_FLIGHT_SPEED);
-        String state = players.containsKey(id) ? (abilities.flying ? "flying" : "enabled (grounded)")
+        String state = players.containsKey(id) ? (abilities.flying ? "flying" : "grounded")
                 : savedSpeed != null ? "paused" : "disabled";
-        source.sendSuccess(() -> Component.literal("Server Flying: " + state
-                + "\nSpeed: " + speedMultiplier(abilities.getFlyingSpeed()) + "x (server maximum "
-                + config.maxSpeed() + "x)" + (savedSpeed == null ? "" : ", saved " + speedMultiplier(savedSpeed) + "x")
-                + "\nDimension: " + player.level().dimension().identifier() + " ("
-                + (allowsDimension(player) ? "allowed" : "disabled") + ")"
-                + "\nFall damage: " + enabledText(config.fallDamage(id)) + " (" + config.fallDamageSource(id) + ")"
-                + "\nPhasing: " + enabledText(config.playerValue(FlightOption.PHASE, id)) + " ("
-                + config.source(FlightOption.PHASE, id) + "), " + (ServerFlying.isPhasing(player) ? "active" : "inactive")
-                + "\nInstant stop: " + enabledText(config.playerValue(FlightOption.INSTANT_STOP, id)) + " ("
-                + config.source(FlightOption.INSTANT_STOP, id) + "), "
-                + (ServerFlying.isInstantStopActive(player) ? "active" : "inactive")
-                + "\nSafe phase exit: " + enabledText(config.playerValue(FlightOption.SAFE_EXIT, id)) + " ("
-                + config.source(FlightOption.SAFE_EXIT, id) + ")"
-                + "\nPermissions: fly " + enabledText(canUse(player))
-                + ", speed " + enabledText(canUseFeature(player, FlightPermission.SPEED))
-                + ", phase " + enabledText(canUseFeature(player, FlightPermission.PHASE))), false);
+        Component speed = savedSpeed == null
+                ? message("status.speed", speedMultiplier(abilities.getFlyingSpeed()), config.maxSpeed())
+                : message("status.speed_saved", speedMultiplier(abilities.getFlyingSpeed()), config.maxSpeed(),
+                        speedMultiplier(savedSpeed));
+        source.sendSuccess(() -> Component.empty()
+                .append(message("status.flight", message("state." + state))).append("\n")
+                .append(speed).append("\n")
+                .append(message("status.dimension", player.level().dimension().identifier().toString(),
+                        message(allowsDimension(player) ? "state.allowed" : "state.disabled"))).append("\n")
+                .append(message("status.fall_damage", enabledText(config.fallDamage(id)),
+                        message(config.fallDamageSource(id)))).append("\n")
+                .append(message("status.phase", enabledText(config.playerValue(FlightOption.PHASE, id)),
+                        message(config.source(FlightOption.PHASE, id)),
+                        message(ServerFlying.isPhasing(player) ? "state.active" : "state.inactive"))).append("\n")
+                .append(message("status.instant_stop", enabledText(config.playerValue(FlightOption.INSTANT_STOP, id)),
+                        message(config.source(FlightOption.INSTANT_STOP, id)),
+                        message(ServerFlying.isInstantStopActive(player) ? "state.active" : "state.inactive"))).append("\n")
+                .append(message("status.safe_exit", enabledText(config.playerValue(FlightOption.SAFE_EXIT, id)),
+                        message(config.source(FlightOption.SAFE_EXIT, id)))).append("\n")
+                .append(message("status.permissions", enabledText(canUse(player)),
+                        enabledText(canUseFeature(player, FlightPermission.SPEED)),
+                        enabledText(canUseFeature(player, FlightPermission.PHASE)))), false);
         return 1;
     }
 
@@ -369,42 +399,40 @@ public final class Fly {
         return Math.round(speed / VANILLA_SPEED * 1000) / 1000.0f;
     }
 
-    private static String enabledText(boolean value) {
-        return value ? "enabled" : "disabled";
+    private static Component enabledText(boolean value) {
+        return message(value ? "state.enabled" : "state.disabled");
     }
 
     private int setPlayerFallDamage(CommandSourceStack source, Boolean enabled) throws CommandSyntaxException {
         requireAccess(source);
         if (config.forceFallDamage()) {
-            throw FALL_DAMAGE_LOCKED.create();
+            throw error("setting_locked", message("option.fall_damage"));
         }
         UUID player = source.getPlayerOrException().getUUID();
         try {
             config.setPlayerFallDamage(player, enabled);
         } catch (IOException exception) {
             ServerFlying.LOGGER.error("Could not save player fall damage setting for {}", player, exception);
-            throw SAVE_FAILED.create();
+            throw error("save_failed");
         }
-        String state = config.fallDamage(player) ? "enabled" : "disabled";
-        source.sendSuccess(() -> Component.literal("Your Server Flying fall damage is " + state
-                + (enabled == null ? " (following the server default)." : ".")), false);
+        source.sendSuccess(() -> message(enabled == null ? "setting.personal_default" : "setting.personal",
+                message("option.fall_damage"), enabledText(config.fallDamage(player))), false);
         return 1;
     }
 
     private int setGlobalFallDamage(CommandSourceStack source, boolean enabled, boolean forced)
             throws CommandSyntaxException {
         if (!OPERATOR.test(source)) {
-            throw OPERATORS_ONLY.create();
+            throw error("operators_only");
         }
         try {
             config.setGlobalFallDamage(enabled, forced);
         } catch (IOException exception) {
             ServerFlying.LOGGER.error("Could not save global fall damage setting", exception);
-            throw SAVE_FAILED.create();
+            throw error("save_failed");
         }
-        source.sendSuccess(() -> Component.literal("Global Server Flying fall damage is "
-                + (enabled ? "enabled" : "disabled")
-                + (forced ? " (locked for all players)." : " (players can override it).")), true);
+        source.sendSuccess(() -> message(forced ? "setting.global_locked" : "setting.global",
+                message("option.fall_damage"), enabledText(enabled)), true);
         return 1;
     }
 
@@ -412,44 +440,41 @@ public final class Fly {
             throws CommandSyntaxException {
         requireAccess(source);
         if (config.isForced(option)) {
-            throw new SimpleCommandExceptionType(Component.literal(
-                    "The server has locked Server Flying " + option.label + " for all players.")).create();
+            throw error("setting_locked", message("option." + option.key));
         }
         ServerPlayer player = source.getPlayerOrException();
         if (option == FlightOption.PHASE && !canUseFeature(player, FlightPermission.PHASE)) {
-            throw PHASE_DENIED.create();
+            throw error("phase_denied");
         }
         try {
             config.setPlayerValue(option, player.getUUID(), enabled);
         } catch (IOException exception) {
             ServerFlying.LOGGER.error("Could not save Server Flying {} setting for {}",
                     option.label, player.getUUID(), exception);
-            throw SAVE_FAILED.create();
+            throw error("save_failed");
         }
         refreshFlightOptions(player);
-        String state = config.playerValue(option, player.getUUID()) ? "enabled" : "disabled";
-        source.sendSuccess(() -> Component.literal("Your Server Flying " + option.label + " is " + state
-                + (enabled == null ? " (following the server setting)." : ".")), false);
+        source.sendSuccess(() -> message(enabled == null ? "setting.personal_default" : "setting.personal",
+                message("option." + option.key), enabledText(config.playerValue(option, player.getUUID()))), false);
         return 1;
     }
 
     private int setGlobalFlightOption(CommandSourceStack source, FlightOption option,
             boolean enabled, boolean forced) throws CommandSyntaxException {
         if (!OPERATOR.test(source)) {
-            throw OPERATORS_ONLY.create();
+            throw error("operators_only");
         }
         try {
             config.setGlobalValue(option, enabled, forced);
         } catch (IOException exception) {
             ServerFlying.LOGGER.error("Could not save the global Server Flying {} setting", option.label, exception);
-            throw SAVE_FAILED.create();
+            throw error("save_failed");
         }
         for (ServerPlayer player : source.getServer().getPlayerList().getPlayers()) {
             refreshFlightOptions(player);
         }
-        source.sendSuccess(() -> Component.literal("Global Server Flying " + option.label + " is "
-                + (enabled ? "enabled" : "disabled")
-                + (forced ? " (locked for all players)." : " (players can override it).")), true);
+        source.sendSuccess(() -> message(forced ? "setting.global_locked" : "setting.global",
+                message("option." + option.key), enabledText(enabled)), true);
         return 1;
     }
 
@@ -508,13 +533,13 @@ public final class Fly {
     private int setOperatorsOnly(CommandSourceStack source, FlightPermission permission, boolean enabled)
             throws CommandSyntaxException {
         if (!OPERATOR.test(source)) {
-            throw OPERATORS_ONLY.create();
+            throw error("operators_only");
         }
         try {
             config.setOperatorsOnly(permission, enabled);
         } catch (IOException exception) {
             ServerFlying.LOGGER.error("Could not save Server Flying configuration", exception);
-            source.sendFailure(Component.literal("Could not save flight access settings. Check the server log."));
+            source.sendFailure(message("error.save_access_failed"));
             return 0;
         }
         MinecraftServer server = source.getServer();
@@ -524,7 +549,8 @@ public final class Fly {
                 server.getCommands().sendCommands(player);
             }
         }
-        source.sendSuccess(() -> Component.literal("Operators only for " + permission.key + ": " + enabled), true);
+        source.sendSuccess(() -> message("permission.operators_only", message("permission." + permission.key),
+                enabledText(enabled)), true);
         return 1;
     }
 
@@ -579,11 +605,11 @@ public final class Fly {
         } else if (!allowsDimension(player)) {
             if (players.containsKey(player.getUUID())) {
                 clearAbilities(player);
-                player.sendSystemMessage(Component.literal("Server Flying paused in this dimension."));
+                player.sendSystemMessage(message("flight.paused"));
             }
         } else if (!players.containsKey(player.getUUID())) {
             enable(player, savedSpeed, true);
-            player.sendSystemMessage(Component.literal("Server Flying resumed."));
+            player.sendSystemMessage(message("flight.resumed"));
         } else {
             refreshFlightOptions(player);
             float speed = effectiveSpeed(player, savedSpeed);

@@ -20,6 +20,8 @@ final class FlyConfig {
     static final float DEFAULT_MAX_SPEED = 100.0f;
     private static final String MAX_SPEED = "maxSpeed";
     private static final String DISABLED_DIMENSIONS = "disabledDimensions";
+    private static final String SERVER_LANGUAGE = "language.server";
+    private static final String PLAYER_LANGUAGE_PREFIX = "language.player.";
     private static final String FALL_DAMAGE = "fallDamage";
     private static final String FORCE_FALL_DAMAGE = "forceFallDamage";
     private static final String PLAYER_FALL_DAMAGE = "fallDamage.";
@@ -82,6 +84,22 @@ final class FlyConfig {
         save(permission.operatorsOnlyKey, Boolean.toString(value));
     }
 
+    String serverLanguage() {
+        return properties.getProperty(SERVER_LANGUAGE);
+    }
+
+    void setServerLanguage(String language) throws IOException {
+        save(SERVER_LANGUAGE, language);
+    }
+
+    String playerLanguage(UUID player) {
+        return properties.getProperty(PLAYER_LANGUAGE_PREFIX + player);
+    }
+
+    void setPlayerLanguage(UUID player, String language) throws IOException {
+        save(PLAYER_LANGUAGE_PREFIX + player, language);
+    }
+
     float maxSpeed() {
         return maxSpeed;
     }
@@ -142,9 +160,9 @@ final class FlyConfig {
 
     private String settingSource(boolean forced, String playerKey) {
         if (forced) {
-            return "global lock";
+            return "setting.source.locked";
         }
-        return properties.containsKey(playerKey) ? "personal setting" : "global default";
+        return properties.containsKey(playerKey) ? "setting.source.personal" : "setting.source.global";
     }
 
     void setGlobalFallDamage(boolean enabled, boolean forced) throws IOException {
