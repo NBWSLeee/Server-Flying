@@ -74,7 +74,7 @@ public final class Fly {
                                                 DimensionArgument.getDimension(context, "dimension"),
                                                 BooleanArgument.getBool(context, "allowed"))))))
                 .then(fallDamageCommand())
-                .then(flightOptionCommand(FlightOption.PHASE))
+                .then(flightOptionCommand(FlightOption.NOCLIP))
                 .then(flightOptionCommand(FlightOption.INSTANT_STOP))
                 .then(flightOptionCommand(FlightOption.SAFE_EXIT))
                 .then(permissionCommand()));
@@ -241,8 +241,8 @@ public final class Fly {
             return;
         }
         boolean permitted = canUse(player);
-        if (!permitted || !allowsDimension(player) || !canUseFeature(player, FlightPermission.PHASE)
-                || !config.playerValue(FlightOption.PHASE, player.getUUID())) {
+        if (!permitted || !allowsDimension(player) || !canUseFeature(player, FlightPermission.NOCLIP)
+                || !config.playerValue(FlightOption.NOCLIP, player.getUUID())) {
             moveToSafetyIfEnabled(player);
         }
         if (!permitted) {
@@ -381,9 +381,9 @@ public final class Fly {
                         message(allowsDimension(player) ? "state.allowed" : "state.disabled"))).append("\n")
                 .append(message("status.fall_damage", enabledText(config.fallDamage(id)),
                         message(config.fallDamageSource(id)))).append("\n")
-                .append(message("status.phase", enabledText(config.playerValue(FlightOption.PHASE, id)),
-                        message(config.source(FlightOption.PHASE, id)),
-                        message(ServerFlying.isPhasing(player) ? "state.active" : "state.inactive"))).append("\n")
+                .append(message("status.noclip", enabledText(config.playerValue(FlightOption.NOCLIP, id)),
+                        message(config.source(FlightOption.NOCLIP, id)),
+                        message(ServerFlying.isNoclipActive(player) ? "state.active" : "state.inactive"))).append("\n")
                 .append(message("status.instant_stop", enabledText(config.playerValue(FlightOption.INSTANT_STOP, id)),
                         message(config.source(FlightOption.INSTANT_STOP, id)),
                         message(ServerFlying.isInstantStopActive(player) ? "state.active" : "state.inactive"))).append("\n")
@@ -391,7 +391,7 @@ public final class Fly {
                         message(config.source(FlightOption.SAFE_EXIT, id)))).append("\n")
                 .append(message("status.permissions", enabledText(canUse(player)),
                         enabledText(canUseFeature(player, FlightPermission.SPEED)),
-                        enabledText(canUseFeature(player, FlightPermission.PHASE)))), false);
+                        enabledText(canUseFeature(player, FlightPermission.NOCLIP)))), false);
         return 1;
     }
 
@@ -443,8 +443,8 @@ public final class Fly {
             throw error("setting_locked", message("option." + option.key));
         }
         ServerPlayer player = source.getPlayerOrException();
-        if (option == FlightOption.PHASE && !canUseFeature(player, FlightPermission.PHASE)) {
-            throw error("phase_denied");
+        if (option == FlightOption.NOCLIP && !canUseFeature(player, FlightPermission.NOCLIP)) {
+            throw error("noclip_denied");
         }
         try {
             config.setPlayerValue(option, player.getUUID(), enabled);
@@ -507,19 +507,19 @@ public final class Fly {
 
     void moveToSafetyIfEnabled(ServerPlayer player) {
         if (config.playerValue(FlightOption.SAFE_EXIT, player.getUUID())) {
-            PhaseExit.moveToSafety(player);
+            NoclipExit.moveToSafety(player);
         }
     }
 
     private void refreshFlightOptions(ServerPlayer player) {
         UUID id = player.getUUID();
         boolean canFly = players.containsKey(id) && allowsDimension(player) && canUse(player);
-        boolean phase = canFly && canUseFeature(player, FlightPermission.PHASE)
-                && config.playerValue(FlightOption.PHASE, id);
-        if (!phase && ServerFlying.isPhasing(player)) {
+        boolean noclip = canFly && canUseFeature(player, FlightPermission.NOCLIP)
+                && config.playerValue(FlightOption.NOCLIP, id);
+        if (!noclip && ServerFlying.isNoclipActive(player)) {
             moveToSafetyIfEnabled(player);
         }
-        syncFlightOption(player, ServerFlying.ACTIVE_PHASE, phase);
+        syncFlightOption(player, ServerFlying.ACTIVE_NOCLIP, noclip);
         syncFlightOption(player, ServerFlying.ACTIVE_INSTANT_STOP,
                 canFly && config.playerValue(FlightOption.INSTANT_STOP, id));
     }
@@ -561,7 +561,7 @@ public final class Fly {
 
     void leave(ServerPlayer player) {
         // Login rechecks the saved flight and can relocate a player who logged out inside a block.
-        syncFlightOption(player, ServerFlying.ACTIVE_PHASE, false);
+        syncFlightOption(player, ServerFlying.ACTIVE_NOCLIP, false);
         clearAbilities(player);
     }
 

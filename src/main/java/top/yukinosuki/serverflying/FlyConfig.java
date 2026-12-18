@@ -209,7 +209,7 @@ final class FlyConfig {
                         Server Flying settings.
                         maxSpeed is a multiplier (0.1 to 100). disabledDimensions is a comma-separated list of dimension IDs.
                         Operator settings use permissions.fly.operatorsOnly, permissions.speed.operatorsOnly,
-                        and permissions.phase.operatorsOnly. Safe phase exit defaults to true.
+                        and permissions.noclip.operatorsOnly. Safe noclip exit defaults to true.
                         """.stripTrailing());
             }
             try {
@@ -226,7 +226,7 @@ final class FlyConfig {
     enum FlightPermission {
         FLY("fly"),
         SPEED("speed"),
-        PHASE("phase");
+        NOCLIP("noclip");
 
         final String key;
         final PermissionNode<Boolean> node;
@@ -240,9 +240,9 @@ final class FlyConfig {
     }
 
     enum FlightOption {
-        PHASE("phase", "forcePhase", "phase mode", false),
+        NOCLIP("noclip", "forceNoclip", "noclip", false),
         INSTANT_STOP("instantStop", "forceInstantStop", "instant stop", false),
-        SAFE_EXIT("safeExit", "forceSafeExit", "safe phase exit", true);
+        SAFE_EXIT("safeExit", "forceSafeExit", "safe noclip exit", true);
 
         final String key;
         final String label;

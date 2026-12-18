@@ -11,7 +11,7 @@ import top.yukinosuki.serverflying.ServerFlying;
 abstract class EntityMixin {
     @ModifyExpressionValue(method = {"move", "isInWall"}, at = @At(value = "FIELD",
             target = "Lnet/minecraft/world/entity/Entity;noPhysics:Z"))
-    private boolean serverflying$allowPhasedMovement(boolean noPhysics) {
-        return noPhysics || ((Object) this instanceof Player player && ServerFlying.isPhasing(player));
+    private boolean serverflying$allowNoclipMovement(boolean noPhysics) {
+        return noPhysics || ((Object) this instanceof Player player && ServerFlying.isNoclipActive(player));
     }
 }

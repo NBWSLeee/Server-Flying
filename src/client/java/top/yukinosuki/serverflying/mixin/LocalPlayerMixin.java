@@ -20,7 +20,7 @@ abstract class LocalPlayerMixin {
     @ModifyExpressionValue(method = "aiStep", at = @At(value = "FIELD",
             target = "Lnet/minecraft/client/player/LocalPlayer;noPhysics:Z"))
     private boolean serverflying$allowFlyingInsideBlocks(boolean noPhysics) {
-        return noPhysics || ServerFlying.isPhasing((LocalPlayer) (Object) this);
+        return noPhysics || ServerFlying.isNoclipActive((LocalPlayer) (Object) this);
     }
 
     @Inject(method = "aiStep", at = @At(value = "INVOKE",

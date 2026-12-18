@@ -12,10 +12,10 @@ import net.minecraft.world.level.portal.TeleportTransition;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-final class PhaseExit {
+final class NoclipExit {
     private static final int SEARCH_DISTANCE = 8;
 
-    private PhaseExit() {
+    private NoclipExit() {
     }
 
     static void moveToSafety(ServerPlayer player) {
@@ -62,7 +62,7 @@ final class PhaseExit {
                             BlockPos.containing(box.maxX, box.maxY, box.maxZ))
                     && ground.isFaceSturdy(level, floor, Direction.UP) && !dangerous(ground)
                     && level.noBlockCollision(player, box, true)
-                    && level.getBlockStatesIfLoaded(box).noneMatch(PhaseExit::dangerous)) {
+                    && level.getBlockStatesIfLoaded(box).noneMatch(NoclipExit::dangerous)) {
                 best = position;
                 distance = squaredDistance;
             }

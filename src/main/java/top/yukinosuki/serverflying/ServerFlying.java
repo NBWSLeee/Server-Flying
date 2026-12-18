@@ -20,9 +20,9 @@ import org.slf4j.LoggerFactory;
 
 public class ServerFlying implements ModInitializer {
     static final Logger LOGGER = LoggerFactory.getLogger("Server Flying");
-    static final AttachmentType<Boolean> ACTIVE_PHASE = AttachmentRegistry.<Boolean>builder()
+    static final AttachmentType<Boolean> ACTIVE_NOCLIP = AttachmentRegistry.<Boolean>builder()
             .syncWith(ByteBufCodecs.BOOL, AttachmentSyncPredicate.targetOnly())
-            .buildAndRegister(Identifier.fromNamespaceAndPath("serverflying", "active_phase"));
+            .buildAndRegister(Identifier.fromNamespaceAndPath("serverflying", "active_noclip"));
     static final AttachmentType<Boolean> ACTIVE_INSTANT_STOP = AttachmentRegistry.<Boolean>builder()
             .syncWith(ByteBufCodecs.BOOL, AttachmentSyncPredicate.targetOnly())
             .buildAndRegister(Identifier.fromNamespaceAndPath("serverflying", "active_instant_stop"));
@@ -41,12 +41,12 @@ public class ServerFlying implements ModInitializer {
         return fly == null ? vanillaLimitSquared : fly.flightMovementLimitSquared(player, vanillaLimitSquared);
     }
 
-    public static boolean isPhasing(Player player) {
-        return hasFlyingOption(player, ACTIVE_PHASE);
+    public static boolean isNoclipActive(Player player) {
+        return hasFlyingOption(player, ACTIVE_NOCLIP);
     }
 
     public static void beforeLanding(ServerPlayer player) {
-        if (fly != null && isPhasing(player)) {
+        if (fly != null && isNoclipActive(player)) {
             fly.moveToSafetyIfEnabled(player);
         }
     }

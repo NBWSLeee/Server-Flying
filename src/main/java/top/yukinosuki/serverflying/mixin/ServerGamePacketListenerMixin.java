@@ -19,13 +19,13 @@ abstract class ServerGamePacketListenerMixin {
 
     @ModifyExpressionValue(method = "handlePlayerPositionChange", at = @At(value = "FIELD",
             target = "Lnet/minecraft/server/level/ServerPlayer;noPhysics:Z"))
-    private boolean serverflying$allowPhasedPosition(boolean noPhysics) {
-        return noPhysics || ServerFlying.isPhasing(player);
+    private boolean serverflying$allowNoclipPosition(boolean noPhysics) {
+        return noPhysics || ServerFlying.isNoclipActive(player);
     }
 
     @WrapOperation(method = "handlePlayerAbilities", at = @At(value = "FIELD",
             target = "Lnet/minecraft/world/entity/player/Abilities;flying:Z", opcode = Opcodes.PUTFIELD))
-    private void serverflying$exitPhaseBeforeLanding(Abilities abilities, boolean flying, Operation<Void> original) {
+    private void serverflying$exitNoclipBeforeLanding(Abilities abilities, boolean flying, Operation<Void> original) {
         if (!flying) {
             ServerFlying.beforeLanding(player);
         }

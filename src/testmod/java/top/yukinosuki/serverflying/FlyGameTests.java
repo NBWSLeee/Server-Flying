@@ -71,7 +71,9 @@ public class FlyGameTests {
                 {"zh_tw", "已開啟飛行！", "飛行狀態：正在飛行"},
                 {"ja_jp", "飛行を有効にしました。", "飛行状態：飛行中"},
                 {"ko_kr", "비행을 활성화했습니다.", "비행 상태: 비행 중"},
-                {"fr_fr", "Flying enabled!", "Server Flying: flying"}
+                {"fr_fr", "Vol activé !", "Server Flying\u00a0:\u00a0en vol"},
+                {"fr_ch", "Vol activé !", "Server Flying\u00a0:\u00a0en vol"},
+                {"xx_zz", "Flying enabled!", "Server Flying: flying"}
         };
         for (String[] language : languages) {
             setClientLanguage(player.player(), language[0]);
@@ -126,8 +128,11 @@ public class FlyGameTests {
         RconConsoleSource console = new RconConsoleSource(server);
         setClientLanguage(player, "zh_cn");
         rejects(helper, player.createCommandSourceStack(), "fly language server ko_kr");
-        rejects(helper, player.createCommandSourceStack(), "fly language fr_fr");
+        rejects(helper, player.createCommandSourceStack(), "fly language xx_zz");
         try {
+            execute(player, "fly language fr_fr");
+            helper.assertValueEqual(systemMessage(test).getString(), "Langue des messages de Server Flying : fr_fr.",
+                    "Newly supported languages must be selectable by command");
             execute(player, "fly language ja_jp");
             helper.assertValueEqual(systemMessage(test).getString(), "Server Flying のメッセージ言語：ja_jp。",
                     "The language change must be confirmed in the player's chosen language");
@@ -276,7 +281,7 @@ public class FlyGameTests {
     }
 
     @GameTest
-    public void phaseModeSupportsPersonalAndForcedGlobalSettings(GameTestHelper helper)
+    public void noclipSupportsPersonalAndForcedGlobalSettings(GameTestHelper helper)
             throws CommandSyntaxException {
         ServerPlayer alice = player(helper, GameType.SURVIVAL);
         ServerPlayer bob = player(helper, GameType.SURVIVAL);
@@ -288,43 +293,43 @@ public class FlyGameTests {
         execute(charlie, "fly");
 
         try {
-            execute(alice, "fly phase true");
-            execute(bob, "fly phase false");
-            helper.assertTrue(ServerFlying.isPhasing(alice), "A personal phase setting must apply while flying");
-            helper.assertFalse(ServerFlying.isPhasing(bob), "A personal setting must not affect another player");
+            execute(alice, "fly noclip true");
+            execute(bob, "fly noclip false");
+            helper.assertTrue(ServerFlying.isNoclipActive(alice), "A personal noclip setting must apply while flying");
+            helper.assertFalse(ServerFlying.isNoclipActive(bob), "A personal setting must not affect another player");
             helper.assertFalse(alice.isCreative() || alice.isSpectator(),
-                    "Phase mode must keep the player's normal game mode");
-            helper.assertTrue(alice.getAbilities().mayBuild, "Phase mode must preserve normal build permissions");
-            rejects(helper, alice.createCommandSourceStack(), "fly phase global true");
+                    "Noclip must keep the player's normal game mode");
+            helper.assertTrue(alice.getAbilities().mayBuild, "Noclip must preserve normal build permissions");
+            rejects(helper, alice.createCommandSourceStack(), "fly noclip global true");
 
-            execute(console, "fly phase global true");
-            helper.assertTrue(ServerFlying.isPhasing(alice) && ServerFlying.isPhasing(charlie),
+            execute(console, "fly noclip global true");
+            helper.assertTrue(ServerFlying.isNoclipActive(alice) && ServerFlying.isNoclipActive(charlie),
                     "The global setting must apply to players without personal overrides");
-            helper.assertFalse(ServerFlying.isPhasing(bob), "An unlocked global setting must respect personal overrides");
+            helper.assertFalse(ServerFlying.isNoclipActive(bob), "An unlocked global setting must respect personal overrides");
 
-            execute(console, "fly phase global false force");
-            helper.assertFalse(ServerFlying.isPhasing(alice) || ServerFlying.isPhasing(bob)
-                            || ServerFlying.isPhasing(charlie),
+            execute(console, "fly noclip global false force");
+            helper.assertFalse(ServerFlying.isNoclipActive(alice) || ServerFlying.isNoclipActive(bob)
+                            || ServerFlying.isNoclipActive(charlie),
                     "A forced global setting must apply to every player immediately");
-            rejects(helper, alice.createCommandSourceStack(), "fly phase true");
+            rejects(helper, alice.createCommandSourceStack(), "fly noclip true");
 
-            execute(console, "fly phase global force false");
-            helper.assertTrue(ServerFlying.isPhasing(alice), "Unlocking must restore Alice's saved personal setting");
-            helper.assertFalse(ServerFlying.isPhasing(bob), "Unlocking must restore Bob's saved personal setting");
-            helper.assertFalse(ServerFlying.isPhasing(charlie), "Unlocking must restore Charlie's global setting");
+            execute(console, "fly noclip global force false");
+            helper.assertTrue(ServerFlying.isNoclipActive(alice), "Unlocking must restore Alice's saved personal setting");
+            helper.assertFalse(ServerFlying.isNoclipActive(bob), "Unlocking must restore Bob's saved personal setting");
+            helper.assertFalse(ServerFlying.isNoclipActive(charlie), "Unlocking must restore Charlie's global setting");
 
-            execute(console, "fly phase global true");
-            execute(console, "fly phase global force true");
-            helper.assertTrue(ServerFlying.isPhasing(alice) && ServerFlying.isPhasing(bob)
-                            && ServerFlying.isPhasing(charlie),
-                    "Locking the enabled global setting must phase all players");
-            rejects(helper, bob.createCommandSourceStack(), "fly phase default");
+            execute(console, "fly noclip global true");
+            execute(console, "fly noclip global force true");
+            helper.assertTrue(ServerFlying.isNoclipActive(alice) && ServerFlying.isNoclipActive(bob)
+                            && ServerFlying.isNoclipActive(charlie),
+                    "Locking the enabled global setting must enable noclip for all players");
+            rejects(helper, bob.createCommandSourceStack(), "fly noclip default");
         } finally {
-            execute(console, "fly phase global false force");
-            execute(console, "fly phase global force false");
-            execute(alice, "fly phase default");
-            execute(bob, "fly phase default");
-            execute(charlie, "fly phase default");
+            execute(console, "fly noclip global false force");
+            execute(console, "fly noclip global force false");
+            execute(alice, "fly noclip default");
+            execute(bob, "fly noclip default");
+            execute(charlie, "fly noclip default");
             execute(alice, "fly");
             execute(bob, "fly");
             execute(charlie, "fly");
@@ -401,7 +406,7 @@ public class FlyGameTests {
     }
 
     @GameTest
-    public void phaseModeAllowsWallMovementOnlyDuringFlight(GameTestHelper helper) throws CommandSyntaxException {
+    public void noclipAllowsWallMovementOnlyDuringFlight(GameTestHelper helper) throws CommandSyntaxException {
         PositionTest test = positionTest(helper);
         ServerPlayer player = test.player();
         helper.setBlock(2, 1, 1, Blocks.STONE);
@@ -410,7 +415,7 @@ public class FlyGameTests {
         Vec3 insideWall = helper.absoluteVec(new Vec3(2.5, 1, 1.5));
 
         try {
-            execute(player, "fly phase true");
+            execute(player, "fly noclip true");
             player.setPos(start);
             player.move(MoverType.PLAYER, insideWall.subtract(start));
             helper.assertTrue(player.position().distanceToSqr(insideWall) > 0.01,
@@ -419,11 +424,11 @@ public class FlyGameTests {
             execute(player, "fly");
             moveFrom(helper, player, test.channel(), start, insideWall);
             helper.assertTrue(player.position().distanceToSqr(insideWall) < 0.01,
-                    "With phase enabled, the server must accept movement into the stone wall");
-            helper.assertFalse(player.isInWall(), "Phasing must suppress damage from suffocating in the wall");
+                    "With noclip enabled, the server must accept movement into the stone wall");
+            helper.assertFalse(player.isInWall(), "Noclip must suppress damage from suffocating in the wall");
 
             player.connection.handlePlayerAbilities(new ServerboundPlayerAbilitiesPacket(new Abilities()));
-            helper.assertFalse(ServerFlying.isPhasing(player), "Ending active flight must restore collision");
+            helper.assertFalse(ServerFlying.isNoclipActive(player), "Ending active flight must restore collision");
             helper.assertTrue(player.level().noBlockCollision(player, player.getBoundingBox()),
                     "Ending active flight inside a wall must move the player out of the wall");
             player.setPos(start);
@@ -431,15 +436,15 @@ public class FlyGameTests {
             helper.assertTrue(player.position().distanceToSqr(insideWall) > 0.01,
                     "The wall must block movement after the player stops flying");
             execute(player, "fly");
-            helper.assertFalse(player.hasAttached(ServerFlying.ACTIVE_PHASE), "Disabling flight must clear phase sync");
+            helper.assertFalse(player.hasAttached(ServerFlying.ACTIVE_NOCLIP), "Disabling flight must clear noclip sync");
         } finally {
-            execute(player, "fly phase default");
+            execute(player, "fly noclip default");
         }
         helper.succeed();
     }
 
     @GameTest
-    public void globalPhaseLockSafelyRestoresCollision(GameTestHelper helper) throws CommandSyntaxException {
+    public void globalNoclipLockSafelyRestoresCollision(GameTestHelper helper) throws CommandSyntaxException {
         ServerPlayer player = player(helper, GameType.SURVIVAL);
         CommandSourceStack console = player.level().getServer().createCommandSourceStack();
         helper.setBlock(2, 1, 1, Blocks.STONE);
@@ -448,24 +453,24 @@ public class FlyGameTests {
         Vec3 insideWall = helper.absoluteVec(new Vec3(2.5, 1, 1.5));
         try {
             execute(player, "fly");
-            execute(player, "fly phase true");
+            execute(player, "fly noclip true");
             player.setPos(insideWall);
-            execute(console, "fly phase global false force");
-            helper.assertFalse(ServerFlying.isPhasing(player), "The global lock must turn phasing off");
-            helper.assertTrue(player.getAbilities().flying, "Turning off phasing must preserve flight");
+            execute(console, "fly noclip global false force");
+            helper.assertFalse(ServerFlying.isNoclipActive(player), "The global lock must turn noclip off");
+            helper.assertTrue(player.getAbilities().flying, "Turning off noclip must preserve flight");
             helper.assertTrue(player.level().noBlockCollision(player, player.getBoundingBox()),
-                    "Turning off phasing inside a wall must move the player into clear space");
+                    "Turning off noclip inside a wall must move the player into clear space");
             helper.assertTrue(player.position().distanceTo(insideWall) <= 8,
                     "A nearby supported landing must take priority over world spawn");
         } finally {
-            execute(console, "fly phase global force false");
-            execute(player, "fly phase default");
+            execute(console, "fly noclip global force false");
+            execute(player, "fly noclip default");
         }
         helper.succeed();
     }
 
     @GameTest
-    public void safePhaseExitFollowsPersonalAndGlobalSettings(GameTestHelper helper) throws CommandSyntaxException {
+    public void safeNoclipExitFollowsPersonalAndGlobalSettings(GameTestHelper helper) throws CommandSyntaxException {
         ServerPlayer player = player(helper, GameType.SURVIVAL);
         CommandSourceStack console = player.level().getServer().createCommandSourceStack();
         helper.setBlock(2, 1, 1, Blocks.STONE);
@@ -474,12 +479,12 @@ public class FlyGameTests {
         Vec3 insideWall = helper.absoluteVec(new Vec3(2.5, 1, 1.5));
         try {
             execute(player, "fly");
-            execute(player, "fly phase true");
+            execute(player, "fly noclip true");
             execute(console, "fly safeExit global true");
             execute(player, "fly safeExit false");
             player.setPos(insideWall);
             player.connection.handlePlayerAbilities(new ServerboundPlayerAbilitiesPacket(new Abilities()));
-            helper.assertFalse(ServerFlying.isPhasing(player), "Stopping flight must still restore collision");
+            helper.assertFalse(ServerFlying.isNoclipActive(player), "Stopping flight must still restore collision");
             helper.assertValueEqual(player.position(), insideWall, "A personal opt-out must prevent relocation on landing");
 
             Abilities startFlying = new Abilities();
@@ -488,21 +493,21 @@ public class FlyGameTests {
             execute(console, "fly safeExit global force true");
             rejects(helper, player.createCommandSourceStack(), "fly safeExit false");
             rejects(helper, player.createCommandSourceStack(), "fly safeExit default");
-            helper.assertTrue(status(player).contains("Safe phase exit: enabled (global lock)"),
+            helper.assertTrue(status(player).contains("Safe noclip exit: enabled (global lock)"),
                     "Status must show the effective safe exit lock");
-            execute(player, "fly phase false");
+            execute(player, "fly noclip false");
             helper.assertTrue(player.level().noBlockCollision(player, player.getBoundingBox()),
-                    "A global lock must relocate the player when they turn off phasing");
+                    "A global lock must relocate the player when they turn off noclip");
 
             execute(console, "fly safeExit global force false");
-            helper.assertTrue(status(player).contains("Safe phase exit: disabled (personal setting)"),
+            helper.assertTrue(status(player).contains("Safe noclip exit: disabled (personal setting)"),
                     "Unlocking must restore the saved personal opt-out");
             execute(player, "fly safeExit default");
-            helper.assertTrue(status(player).contains("Safe phase exit: enabled (global default)"),
+            helper.assertTrue(status(player).contains("Safe noclip exit: enabled (global default)"),
                     "Clearing the override must restore the global default");
             execute(player, "fly safeExit true");
             execute(console, "fly safeExit global false force");
-            execute(player, "fly phase true");
+            execute(player, "fly noclip true");
             player.setPos(insideWall);
             execute(player, "fly");
             helper.assertFalse(player.getAbilities().mayfly, "Turning off flight must still revoke flight");
@@ -511,7 +516,7 @@ public class FlyGameTests {
             execute(console, "fly safeExit global true force");
             execute(console, "fly safeExit global force false");
             execute(player, "fly safeExit default");
-            execute(player, "fly phase default");
+            execute(player, "fly noclip default");
         }
         helper.succeed();
     }
@@ -585,12 +590,12 @@ public class FlyGameTests {
             execute(player, "fly");
             execute(player, "fly 3");
             execute(player, "fly fallDamage true");
-            execute(console, "fly phase global true force");
+            execute(console, "fly noclip global true force");
             String status = status(player);
             helper.assertTrue(status.contains("Server Flying: flying") && status.contains("Speed: 3.0x"),
                     "Status must report the current state and speed");
             helper.assertTrue(status.contains("Fall damage: enabled (personal setting)")
-                            && status.contains("Phasing: enabled (global lock), active")
+                            && status.contains("Noclip: enabled (global lock), active")
                             && status.contains("Instant stop: disabled (global default)"),
                     "Status must identify personal, default, and locked settings");
 
@@ -598,24 +603,24 @@ public class FlyGameTests {
             execute(console, "fly permissions speed operatorsOnly true");
             helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f,
                     "Restricting speed to operators must apply immediately");
-            helper.assertTrue(ServerFlying.isPhasing(player), "Restricting speed must leave phasing available");
-            execute(console, "fly permissions phase operatorsOnly true");
-            helper.assertFalse(ServerFlying.isPhasing(player), "Restricting phasing must apply immediately");
+            helper.assertTrue(ServerFlying.isNoclipActive(player), "Restricting speed must leave noclip available");
+            execute(console, "fly permissions noclip operatorsOnly true");
+            helper.assertFalse(ServerFlying.isNoclipActive(player), "Restricting noclip must apply immediately");
             helper.assertTrue(player.getAbilities().flying, "Feature restrictions must leave flight available");
             execute(console, "fly permissions speed operatorsOnly false");
-            execute(console, "fly permissions phase operatorsOnly false");
+            execute(console, "fly permissions noclip operatorsOnly false");
             helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f * 3,
                     "Reopening speed permission must restore the saved speed");
 
             denied.add("serverflying:speed");
-            denied.add("serverflying:phase");
+            denied.add("serverflying:noclip");
             ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(player.level().getServer());
             helper.assertTrue(player.getAbilities().flying, "Feature permissions must leave basic flight available");
             helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f, "Denied speed must revert to normal");
-            helper.assertFalse(ServerFlying.isPhasing(player), "A forced setting must respect the phase permission");
+            helper.assertFalse(ServerFlying.isNoclipActive(player), "A forced setting must respect the noclip permission");
             rejects(helper, player.createCommandSourceStack(), "fly 2");
-            execute(console, "fly phase global force false");
-            rejects(helper, player.createCommandSourceStack(), "fly phase true");
+            execute(console, "fly noclip global force false");
+            rejects(helper, player.createCommandSourceStack(), "fly noclip true");
 
             denied.add("serverflying:fly");
             ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(player.level().getServer());
@@ -624,9 +629,9 @@ public class FlyGameTests {
         } finally {
             denied.clear();
             execute(console, "fly permissions speed operatorsOnly false");
-            execute(console, "fly permissions phase operatorsOnly false");
-            execute(console, "fly phase global false force");
-            execute(console, "fly phase global force false");
+            execute(console, "fly permissions noclip operatorsOnly false");
+            execute(console, "fly noclip global false force");
+            execute(console, "fly noclip global force false");
             execute(player, "fly fallDamage default");
         }
         helper.succeed();
@@ -846,13 +851,12 @@ public class FlyGameTests {
             helper.assertTrue(config.serverLanguage() == null && config.playerLanguage(player) == null,
                     "Reset language defaults must survive config reload");
             helper.assertFalse(config.operatorsOnly(FlightPermission.FLY), "Flight must be public by default");
-            helper.assertTrue(config.playerValue(FlightOption.SAFE_EXIT, player), "Safe phase exit must default to on");
+            helper.assertTrue(config.playerValue(FlightOption.SAFE_EXIT, player), "Safe noclip exit must default to on");
             helper.assertFalse(Files.readString(path).contains("bypassMovementChecks"),
                     "New configurations must omit the obsolete movement check option");
             Files.writeString(path, """
                     operatorsOnly=true
                     speedOperatorsOnly=true
-                    phaseOperatorsOnly=true
                     """);
             config = new FlyConfig(path);
             for (FlightPermission permission : FlightPermission.values()) {
@@ -862,13 +866,13 @@ public class FlyGameTests {
                     bypassMovementChecks=true
                     permissions.fly.operatorsOnly=true
                     permissions.speed.operatorsOnly=true
-                    permissions.phase.operatorsOnly=false
+                    permissions.noclip.operatorsOnly=false
                     """);
             config = new FlyConfig(path);
             helper.assertTrue(config.operatorsOnly(FlightPermission.FLY) && config.operatorsOnly(FlightPermission.SPEED),
                     "Flight and speed operator settings must be read from the configuration");
-            helper.assertFalse(config.operatorsOnly(FlightPermission.PHASE),
-                    "The phase operator setting must be independent of flight and speed");
+            helper.assertFalse(config.operatorsOnly(FlightPermission.NOCLIP),
+                    "The noclip operator setting must be independent of flight and speed");
             config.setMaxSpeed(3.5f);
             helper.assertFalse(Files.readString(path).contains("bypassMovementChecks"),
                     "Saving the configuration must drop the obsolete movement check option");
@@ -881,12 +885,12 @@ public class FlyGameTests {
             helper.assertFalse(config.allowsDimension(Level.NETHER.identifier()), "The dimension restriction must persist");
             helper.assertTrue(config.allowsDimension(Level.OVERWORLD.identifier()), "Unlisted dimensions must allow flight");
             helper.assertFalse(config.fallDamage(player), "Old settings files must preserve default fall immunity");
-            helper.assertFalse(config.playerValue(FlightOption.PHASE, player), "Phase mode must be disabled by default");
-            config.setPlayerValue(FlightOption.PHASE, player, true);
-            helper.assertTrue(new FlyConfig(path).playerValue(FlightOption.PHASE, player), "Personal phase settings must persist");
+            helper.assertFalse(config.playerValue(FlightOption.NOCLIP, player), "Noclip must be disabled by default");
+            config.setPlayerValue(FlightOption.NOCLIP, player, true);
+            helper.assertTrue(new FlyConfig(path).playerValue(FlightOption.NOCLIP, player), "Personal noclip settings must persist");
             config.setPlayerFallDamage(player, false);
             config.setGlobalFallDamage(true, true);
-            config.setGlobalValue(FlightOption.PHASE, false, true);
+            config.setGlobalValue(FlightOption.NOCLIP, false, true);
             config.setPlayerValue(FlightOption.INSTANT_STOP, player, false);
             config.setGlobalValue(FlightOption.INSTANT_STOP, true, true);
             config.setPlayerValue(FlightOption.SAFE_EXIT, player, false);
@@ -900,19 +904,19 @@ public class FlyGameTests {
             helper.assertFalse(new FlyConfig(path).playerValue(FlightOption.SAFE_EXIT, player),
                     "The safety setting must retain the saved personal override after unlocking");
             helper.assertTrue(config.forceFallDamage() && config.fallDamage(player), "The global lock must survive reload");
-            helper.assertTrue(config.isForced(FlightOption.PHASE) && !config.playerValue(FlightOption.PHASE, player), "The forced global phase value must survive reload");
+            helper.assertTrue(config.isForced(FlightOption.NOCLIP) && !config.playerValue(FlightOption.NOCLIP, player), "The forced global noclip value must survive reload");
             helper.assertTrue(config.isForced(FlightOption.INSTANT_STOP)
                     && config.playerValue(FlightOption.INSTANT_STOP, player), "Instant stop must preserve its lock on reload");
             config.setGlobalValue(FlightOption.INSTANT_STOP, true, false);
             helper.assertFalse(new FlyConfig(path).playerValue(FlightOption.INSTANT_STOP, player),
                     "Unlocking instant stop must restore the saved override after reload");
             config.setGlobalFallDamage(true, false);
-            config.setGlobalValue(FlightOption.PHASE, false, false);
-            helper.assertTrue(new FlyConfig(path).playerValue(FlightOption.PHASE, player), "Unlocking must restore saved personal phase settings");
+            config.setGlobalValue(FlightOption.NOCLIP, false, false);
+            helper.assertTrue(new FlyConfig(path).playerValue(FlightOption.NOCLIP, player), "Unlocking must restore saved personal noclip settings");
             helper.assertFalse(new FlyConfig(path).fallDamage(player), "A saved personal override must survive the lock");
             config.setPlayerFallDamage(player, null);
-            config.setPlayerValue(FlightOption.PHASE, player, null);
-            helper.assertFalse(new FlyConfig(path).playerValue(FlightOption.PHASE, player), "Clearing a phase override must restore the global value");
+            config.setPlayerValue(FlightOption.NOCLIP, player, null);
+            helper.assertFalse(new FlyConfig(path).playerValue(FlightOption.NOCLIP, player), "Clearing a noclip override must restore the global value");
             helper.assertTrue(new FlyConfig(path).fallDamage(player), "Clearing an override must restore the global default");
         } finally {
             Files.deleteIfExists(path);

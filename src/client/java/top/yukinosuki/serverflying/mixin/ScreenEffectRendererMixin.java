@@ -7,7 +7,7 @@ import net.minecraft.util.ARGB;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
-import top.yukinosuki.serverflying.PhaseRenderState;
+import top.yukinosuki.serverflying.NoclipRenderState;
 
 @Mixin(ScreenEffectRenderer.class)
 abstract class ScreenEffectRendererMixin {
@@ -15,6 +15,6 @@ abstract class ScreenEffectRendererMixin {
             "Lnet/minecraft/client/renderer/ScreenEffectRenderer;submitBlockSprite(Lnet/minecraft/resources/Identifier;FFFFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;I)V"),
             index = 7)
     private int serverflying$fadeBlockOverlay(int color, @Local(argsOnly = true) CameraRenderState camera) {
-        return camera.getDataOrDefault(PhaseRenderState.PHASING, false) ? ARGB.multiplyAlpha(color, 0.25f) : color;
+        return camera.getDataOrDefault(NoclipRenderState.NOCLIP, false) ? ARGB.multiplyAlpha(color, 0.25f) : color;
     }
 }

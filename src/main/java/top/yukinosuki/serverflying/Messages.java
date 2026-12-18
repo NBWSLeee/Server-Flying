@@ -4,11 +4,16 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
@@ -19,9 +24,7 @@ import net.minecraft.server.level.ServerPlayer;
 public final class Messages {
     private static final String PREFIX = "serverflying.";
     private static final String DEFAULT_LANGUAGE = "en_us";
-    private static final Map<String, Map<String, String>> LANGUAGES = Map.of(
-            DEFAULT_LANGUAGE, load(DEFAULT_LANGUAGE), "zh_cn", load("zh_cn"), "zh_tw", load("zh_tw"),
-            "ja_jp", load("ja_jp"), "ko_kr", load("ko_kr"));
+    private static final Map<String, Map<String, String>> LANGUAGES = loadLanguages();
     private static final Map<String, String> ENGLISH = LANGUAGES.get(DEFAULT_LANGUAGE);
 
     private Messages() {
@@ -61,14 +64,36 @@ public final class Messages {
             return null;
         }
         String locale = language.trim().toLowerCase(Locale.ROOT).replace('-', '_');
+        if (LANGUAGES.containsKey(locale)) {
+            return locale;
+        }
         locale = switch (locale) {
             case "zh", "zh_sg" -> "zh_cn";
-            case "zh_hk", "zh_mo" -> "zh_tw";
+            case "zh_mo" -> "zh_hk";
             case "ja" -> "ja_jp";
             case "ko" -> "ko_kr";
             default -> locale;
         };
         return LANGUAGES.containsKey(locale) ? locale : null;
+    }
+
+    private static Map<String, Map<String, String>> loadLanguages() {
+        String path = "/serverflying/lang/locales.properties";
+        try (InputStream input = Messages.class.getResourceAsStream(path)) {
+            if (input == null) {
+                throw new IllegalStateException("Missing language index " + path);
+            }
+            Properties index = new Properties();
+            index.load(new InputStreamReader(input, StandardCharsets.UTF_8));
+            Map<String, Map<String, String>> languages = new LinkedHashMap<>();
+            Map<String, Map<String, String>> catalogs = new HashMap<>();
+            for (String locale : index.stringPropertyNames().stream().sorted().toList()) {
+                languages.put(locale, catalogs.computeIfAbsent(index.getProperty(locale), Messages::load));
+            }
+            return Collections.unmodifiableMap(languages);
+        } catch (IOException exception) {
+            throw new UncheckedIOException("Could not load " + path, exception);
+        }
     }
 
     public static Component localizeForPlayer(Component message, ServerPlayer player) {
