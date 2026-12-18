@@ -6,7 +6,7 @@ Server Flying adds `/fly` to Fabric servers. Players can toggle flight, adjust t
 
 | Minecraft | Mod version | Source branch | Java | Fabric Loader | Fabric API |
 | --- | --- | --- | --- | --- | --- |
-| 26.4 | `1.4.0+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
+| 26.4 | `1.4.1+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
 
 ## Installation
 
@@ -56,7 +56,7 @@ The speed limit applies immediately to online players and also applies when rest
 
 Fall damage is disabled by default while Server Flying grants flight. When enabled, normal fall damage applies after you stop flying even while `/fly` is still enabled.
 
-Phasing is off by default. When enabled, you can fly through blocks while actively flying with `/fly`. Your game mode and its interaction permissions still apply. Block collision resumes when you stop flying.
+Phasing is off by default. When enabled, you can fly through blocks while actively flying with `/fly`. The first-person block overlay becomes translucent while phasing so you can see the scene behind it. Your game mode and its interaction permissions still apply. Block collision resumes when you stop flying.
 
 Safe phase exit is on by default. If a player is inside a block when phasing ends, the server looks for a nearby clear landing spot and falls back to the world's spawn if needed. Turning safe exit off restores collision at the player's current position.
 
