@@ -21,7 +21,7 @@ on:
         required: false
         type: string
       release_notes:
-        description: Markdown text (leave both notes fields blank to generate notes)
+        description: 'Markdown text. In the web form, start with escaped: and use \n for line breaks. Leave both notes fields blank to generate notes.'
         required: false
         type: string
 
@@ -150,7 +150,13 @@ jobs:
 
           notes_file="$RUNNER_TEMP/server-flying-release-notes.md"
           if [[ -n "$RELEASE_NOTES" ]]; then
-            printf '%s' "$RELEASE_NOTES" > "$notes_file"
+            if [[ "$RELEASE_NOTES" == escaped:* && "$RELEASE_NOTES" != *$'\n'* && "$RELEASE_NOTES" != *$'\r'* ]]; then
+              printf '%s' "${RELEASE_NOTES#escaped:}" | jq -jRs '
+                gsub("\\\\(?<escape>[\\\\n])"; if .escape == "n" then "\n" else "\\" end)
+              ' > "$notes_file"
+            else
+              printf '%s' "$RELEASE_NOTES" > "$notes_file"
+            fi
           fi
 
           notes=(--generate-notes)
