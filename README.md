@@ -105,8 +105,19 @@ The build runs the server regression tests and writes the mod JAR to `build/libs
 ## Publishing releases
 
 1. Push the source changes and updated `mod_version` to the Minecraft version branch.
-2. Open **Actions → Release / Publish → Run workflow**, select `master` as the workflow branch, and set `source_branch` to the Minecraft version branch. Set `release_tag` to a custom tag such as `v1.4.0`, or leave it blank to use the part of `mod_version` before `+`. Enter Markdown release notes or leave the field blank to generate them. [Open the publish workflow](https://github.com/NBWSLeee/Server-Flying/actions/workflows/release-publish.yml)
-3. GitHub Actions builds and tests the JAR from the selected branch. It creates the tag at the tested commit or verifies that an existing tag points to it. It then publishes the JAR under **Assets** and sends the release to Telegram. [View published releases](https://github.com/NBWSLeee/Server-Flying/releases)
+2. Open **Actions → Release / Publish → Run workflow**, select `master` as the workflow branch, and set `source_branch` to the Minecraft version branch. Use `release_tag` for a custom tag and `release_title` for a custom display title. Their defaults are the part of `mod_version` before `+` and `Server Flying` followed by the full `mod_version`, respectively. [Open the publish workflow](https://github.com/NBWSLeee/Server-Flying/actions/workflows/release-publish.yml)
+3. For multiline notes in the web form, set `release_notes_file` to the path of a Markdown file on the selected source branch, such as `CHANGELOG.md`. For a short note, enter the text in `release_notes`. Leave both fields blank to generate notes automatically.
+4. GitHub Actions builds and tests the JAR from the selected branch. It creates the tag at the tested commit or verifies that an existing tag points to it. It then publishes the JAR under **Assets** and sends the release to Telegram. [View published releases](https://github.com/NBWSLeee/Server-Flying/releases)
+
+To publish notes from a local Markdown file without adding it to the repository, run the workflow with GitHub CLI. Replace the example tag and title with the ones you want to publish.
+
+```sh
+gh workflow run release-publish.yml --repo NBWSLeee/Server-Flying --ref master \
+  -f source_branch=26.4 -f release_tag=v1.5.0 \
+  -f 'release_title=Server Flying 1.5.0' -F release_notes=@./release-notes.md
+```
+
+The file keeps its Markdown line breaks. Use a blank line between paragraphs or a Markdown hard break when two lines within one paragraph should display on separate lines.
 
 To send an existing release, open **Actions → Release / Send to Telegram → Run workflow** on `master`. Enter a tag such as `1.2.0` for one release, or leave it blank to send all published releases from oldest to newest. Each run sends the selected releases again. [Open the Telegram workflow](https://github.com/NBWSLeee/Server-Flying/actions/workflows/release-telegram.yml)
 
