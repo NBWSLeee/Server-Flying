@@ -10,6 +10,7 @@
     "issues": "https://github.com/NBWSLeee/Server-Flying/issues"
   },
   "license": "Apache-2.0",
+  "icon": "assets/serverflying/icon.png",
   "environment": "*",
   "entrypoints": {
     "main": [
