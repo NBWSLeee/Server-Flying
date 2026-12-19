@@ -1,4 +1,10 @@
-# Server Flying
+<p align="center">
+  <img src="./assets/server-flying.png" alt="Server Flying icon" width="160">
+</p>
+
+<h1 align="center">Server Flying</h1>
+
+<p align="center">Minecraft fabric mod to support /fly on a fabric server.</p>
 
 Server Flying adds `/fly` to Fabric servers. Players can toggle flight, adjust their speed, and control fall damage. Vanilla clients can join and use regular flight. Noclip, Translucent View, and instant stop require Server Flying on both the server and the player's client.
 
@@ -6,7 +12,7 @@ Server Flying adds `/fly` to Fabric servers. Players can toggle flight, adjust t
 
 | Minecraft | Mod version | Source branch | Java | Fabric Loader | Fabric API |
 | --- | --- | --- | --- | --- | --- |
-| 26.4 | `1.5.0+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
+| 26.4 | `1.5.1+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
 
 ## Installation
 
@@ -138,8 +144,8 @@ To publish notes from a local Markdown file without adding it to the repository,
 
 ```sh
 gh workflow run release-publish.yml --repo NBWSLeee/Server-Flying --ref master \
-  -f source_branch=26.4 -f release_tag=v1.5.0 \
-  -f 'release_title=Server Flying 1.5.0' -F release_notes=@./release-notes.md
+  -f source_branch=26.4 -f release_tag=v1.5.1 \
+  -f 'release_title=Server Flying 1.5.1' -F release_notes=@./release-notes.md
 ```
 
 The file keeps its Markdown line breaks. Use a blank line between paragraphs or a Markdown hard break when two lines within one paragraph should display on separate lines.
