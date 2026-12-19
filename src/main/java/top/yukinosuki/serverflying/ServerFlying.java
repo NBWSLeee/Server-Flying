@@ -26,6 +26,9 @@ public class ServerFlying implements ModInitializer {
     static final AttachmentType<Boolean> ACTIVE_INSTANT_STOP = AttachmentRegistry.<Boolean>builder()
             .syncWith(ByteBufCodecs.BOOL, AttachmentSyncPredicate.targetOnly())
             .buildAndRegister(Identifier.fromNamespaceAndPath("serverflying", "active_instant_stop"));
+    static final AttachmentType<Boolean> ACTIVE_TRANSLUCENT_VIEW = AttachmentRegistry.<Boolean>builder()
+            .syncWith(ByteBufCodecs.BOOL, AttachmentSyncPredicate.targetOnly())
+            .buildAndRegister(Identifier.fromNamespaceAndPath("serverflying", "active_translucent_view"));
     private static FlyConfig config;
     private static Fly fly;
 
@@ -55,6 +58,10 @@ public class ServerFlying implements ModInitializer {
         return hasFlyingOption(player, ACTIVE_INSTANT_STOP);
     }
 
+    public static boolean isTranslucentViewActive(Player player) {
+        return hasFlyingOption(player, ACTIVE_TRANSLUCENT_VIEW);
+    }
+
     private static boolean hasFlyingOption(Player player, AttachmentType<Boolean> attachment) {
         Abilities abilities = player.getAbilities();
         return abilities.mayfly && abilities.flying && !player.isPassenger() && player.hasAttached(attachment);
@@ -78,9 +85,7 @@ public class ServerFlying implements ModInitializer {
         } catch (IOException exception) {
             throw new IllegalStateException("Could not load Server Flying configuration", exception);
         }
-        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
-            CommandRegistry.registerCommands(dispatcher, fly);
-        });
+        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> fly.register(dispatcher));
         ServerPlayerEvents.JOIN.register(fly::restore);
         ServerPlayerEvents.LEAVE.register(fly::leave);
         ServerPlayerEvents.AFTER_RESPAWN.register(fly::restoreAfterRespawn);

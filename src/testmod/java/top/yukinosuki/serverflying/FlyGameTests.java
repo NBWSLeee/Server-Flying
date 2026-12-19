@@ -7,7 +7,9 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -120,6 +122,50 @@ public class FlyGameTests {
     }
 
     @GameTest
+    public void globalSettingsNotifyEveryPlayerOnce(GameTestHelper helper) throws CommandSyntaxException {
+        PositionTest operator = positionTest(helper);
+        PositionTest player = positionTest(helper);
+        MinecraftServer server = helper.getLevel().getServer();
+        RconConsoleSource console = new RconConsoleSource(server);
+        NameAndId operatorId = operator.player().nameAndId();
+        server.getPlayerList().op(operatorId, Optional.of(LevelBasedPermissionSet.GAMEMASTER), Optional.empty());
+        setClientLanguage(operator.player(), "en_us");
+        setClientLanguage(player.player(), "zh_cn");
+        systemMessage(operator);
+        systemMessage(player);
+        try {
+            execute(operator.player().createCommandSourceStack(), "fly translucentView global true");
+            helper.assertValueEqual(systemMessages(operator).stream().map(Component::getString).toList(),
+                    List.of("Global Server Flying Translucent View is enabled (players can override it)."),
+                    "The player who ran the command must receive exactly one result");
+            helper.assertValueEqual(systemMessages(player).stream().map(Component::getString).toList(),
+                    List.of("全服通透视野：已开启（玩家可修改个人设置）。"),
+                    "An ordinary player must get the result in their language");
+
+            execute(console.createCommandSourceStack(), "fly fallDamage global false force");
+            String locked = "Global Server Flying fall damage is disabled (locked for all players).";
+            helper.assertValueEqual(console.getCommandResponse(), locked, "RCON must receive the command result");
+            helper.assertValueEqual(systemMessages(operator).stream().map(Component::getString).toList(),
+                    List.of(locked), "Locking a global setting must send one message to the operator");
+            helper.assertValueEqual(systemMessages(player).size(), 1, "Locking must notify ordinary players");
+
+            execute(server.createCommandSourceStack(), "fly fallDamage global force false");
+            helper.assertValueEqual(systemMessages(operator).size(), 1, "Unlocking must notify the operator once");
+            helper.assertValueEqual(systemMessages(player).size(), 1, "Unlocking must notify ordinary players");
+
+            execute(operator.player(), "fly translucentView false");
+            helper.assertValueEqual(systemMessages(operator).size(), 1, "Personal settings must confirm to their owner");
+            helper.assertTrue(systemMessages(player).isEmpty(), "Personal settings must not notify other players");
+        } finally {
+            server.getPlayerList().deop(operatorId);
+            CommandSourceStack cleanup = server.createCommandSourceStack().withSuppressedOutput();
+            execute(cleanup, "fly translucentView global false");
+            execute(cleanup, "fly fallDamage global false");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
     public void languageCommandsKeepPlayerAndConsolePreferencesIndependent(GameTestHelper helper)
             throws CommandSyntaxException {
         PositionTest test = positionTest(helper);
@@ -220,26 +266,31 @@ public class FlyGameTests {
     }
 
     @GameTest
-    public void onlyOperatorsCanChangeAccess(GameTestHelper helper) throws CommandSyntaxException {
+    public void permissionEditingUsesItsConfiguredLevel(GameTestHelper helper) throws CommandSyntaxException {
         ServerPlayer player = player(helper, GameType.SURVIVAL);
         ServerPlayer operatorPlayer = player(helper, GameType.SURVIVAL);
         MinecraftServer server = helper.getLevel().getServer();
         NameAndId operatorId = new NameAndId(operatorPlayer.getGameProfile());
-        // The GameTest server defaults new operators to level 0; explicitly grant level 2.
+        CommandSourceStack console = server.createCommandSourceStack();
         server.getPlayerList().op(operatorId, Optional.of(LevelBasedPermissionSet.GAMEMASTER), Optional.empty());
         CommandSourceStack ordinary = player.createCommandSourceStack().withPermission(LevelBasedPermissionSet.ALL);
         CommandSourceStack operator = operatorPlayer.createCommandSourceStack();
         helper.assertTrue(clientHasFlyCommand(player), "Ordinary players must receive the public flight command");
         rejects(helper, operator, "fly operatorsOnly true");
-        rejects(helper, ordinary, "fly permissions fly operatorsOnly true");
+        rejects(helper, ordinary, "fly permissions set fly 2");
         execute(ordinary, "fly");
         try {
-            execute(operator, "fly permissions fly operatorsOnly true");
+            execute(operator, "fly permissions set fly 2");
             helper.assertFalse(player.getAbilities().mayfly, "Restricting access must revoke active non-operator flight");
             helper.assertFalse(clientHasFlyCommand(player), "Ordinary players must lose the restricted flight command");
             rejects(helper, ordinary, "fly");
             rejects(helper, ordinary, "fly 2");
-            rejects(helper, ordinary, "fly permissions fly operatorsOnly false");
+            rejects(helper, ordinary, "fly permissions set fly 0");
+            execute(operator, "fly permissions set manage 3");
+            rejects(helper, operator, "fly permissions set fly 0");
+            rejects(helper, operator, "fly permissions set manage 2");
+            execute(console, "fly permissions set manage 2");
+            execute(operator, "fly permissions set fly 2");
             execute(operator, "fly");
             ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(server);
             helper.assertTrue(operatorPlayer.getAbilities().flying, "Operators retain access");
@@ -247,12 +298,85 @@ public class FlyGameTests {
             ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(server);
             helper.assertFalse(operatorPlayer.getAbilities().mayfly, "Losing operator status must revoke restricted flight");
         } finally {
-            execute(server.createCommandSourceStack(), "fly permissions fly operatorsOnly false");
+            execute(console, "fly permissions set manage 2");
+            execute(console, "fly permissions set fly 0");
             server.getPlayerList().deop(operatorId);
         }
         helper.assertTrue(clientHasFlyCommand(player), "Ordinary players must receive the public flight command again");
         execute(ordinary, "fly");
         helper.assertTrue(player.getAbilities().flying, "Public access can be restored without a restart");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void permissionLevelsSeparateListFeaturesAndLocks(GameTestHelper helper) throws CommandSyntaxException {
+        ServerPlayer player = player(helper, GameType.SURVIVAL);
+        PositionTest operator = positionTest(helper);
+        MinecraftServer server = player.level().getServer();
+        CommandSourceStack console = server.createCommandSourceStack();
+        NameAndId operatorId = operator.player().nameAndId();
+        server.getPlayerList().op(operatorId, Optional.of(LevelBasedPermissionSet.MODERATOR), Optional.empty());
+        try {
+            rejects(helper, player.createCommandSourceStack(), "fly permissions list");
+            rejects(helper, operator.player().createCommandSourceStack(), "fly permissions list");
+            rejects(helper, console, "fly permissions set list 5");
+            rejects(helper, console, "fly permissions set list -1");
+            execute(console, "fly permissions set list 1");
+            execute(console, "fly permissions set translucentView 2");
+            execute(console, "fly permissions set translucentViewGlobal 1");
+            execute(console, "fly permissions set translucentViewForce 3");
+            CommandSourceStack moderator = operator.player().createCommandSourceStack();
+            rejects(helper, player.createCommandSourceStack(), "fly permissions list");
+            rejects(helper, moderator, "fly permissions set list 0");
+            execute(moderator, "fly permissions list");
+            String levels = systemMessage(operator).getString();
+            helper.assertTrue(levels.contains("list — Minimum OP level: 1") && levels.contains("translucentView — Minimum OP level: 2")
+                    && levels.contains("translucentViewGlobal — Minimum OP level: 1") && levels.contains("translucentViewForce — Minimum OP level: 3")
+                    && levels.contains("manage — Minimum OP level: 2"),
+                    "The list must include the levels for viewing, editing, and all three feature actions");
+            rejects(helper, moderator, "fly translucentView true");
+            execute(moderator, "fly translucentView global true");
+            rejects(helper, moderator, "fly translucentView global false force");
+            rejects(helper, moderator, "fly translucentView global force true");
+            execute(console, "fly translucentView global false force");
+            rejects(helper, moderator, "fly translucentView global true");
+            rejects(helper, moderator, "fly translucentView global force false");
+
+            execute(player, "fly");
+            execute(console, "fly translucentView global true force");
+            helper.assertFalse(ServerFlying.isTranslucentViewActive(player), "A forced value must respect the player's level");
+            execute(console, "fly permissions set translucentView 0");
+            helper.assertTrue(ServerFlying.isTranslucentViewActive(player), "Lowering the threshold must take effect in flight");
+            execute(console, "fly permissions set translucentView 2");
+            helper.assertFalse(ServerFlying.isTranslucentViewActive(player), "Raising the threshold must revoke the feature in flight");
+
+            execute(console, "fly permissions set manage 1");
+            execute(moderator, "fly permissions set list 2");
+            rejects(helper, moderator, "fly permissions list");
+            execute(moderator, "fly permissions set list 1");
+            execute(moderator, "fly permissions list");
+            helper.assertTrue(systemMessage(operator).getString().contains("manage — Minimum OP level: 1"),
+                    "The list must report the updated editing level");
+            setClientLanguage(operator.player(), "zh_cn");
+            execute(moderator, "fly permissions set list 1");
+            helper.assertTrue(systemMessage(operator).getString().contains("list（最低 OP 等级：1）"),
+                    "The editing result must use the player's language and preserve the command key");
+            execute(moderator, "fly permissions list");
+            helper.assertTrue(systemMessage(operator).getString().contains("manage（最低 OP 等级：1）"),
+                    "The list must use the player's language and preserve the command key");
+            server.getCommands().performPrefixedCommand(moderator, "fly translucentView");
+            helper.assertTrue(systemMessage(operator).getString().contains("你没有权限：translucentView（最低 OP 等级：2）。"),
+                    "The level error must include localized feedback and the required OP level");
+        } finally {
+            execute(console, "fly translucentView global false force");
+            execute(console, "fly translucentView global force false");
+            execute(console, "fly permissions set list 2");
+            execute(console, "fly permissions set manage 2");
+            execute(console, "fly permissions set translucentView 0");
+            execute(console, "fly permissions set translucentViewGlobal 2");
+            execute(console, "fly permissions set translucentViewForce 2");
+            server.getPlayerList().deop(operatorId);
+        }
         helper.succeed();
     }
 
@@ -377,6 +501,43 @@ public class FlyGameTests {
             execute(console, "fly instantStop global false force");
             execute(console, "fly instantStop global force false");
             execute(player, "fly instantStop default");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void translucentViewFollowsFlightAndGlobalLock(GameTestHelper helper) throws CommandSyntaxException {
+        ServerPlayer player = player(helper, GameType.SURVIVAL);
+        ServerPlayer other = player(helper, GameType.SURVIVAL);
+        CommandSourceStack console = helper.getLevel().getServer().createCommandSourceStack();
+        try {
+            execute(player, "fly translucentView true");
+            helper.assertFalse(ServerFlying.isTranslucentViewActive(player), "Translucent View requires active flight");
+            execute(player, "fly");
+            execute(other, "fly");
+            helper.assertTrue(ServerFlying.isTranslucentViewActive(player), "The personal setting must apply in flight");
+            helper.assertFalse(ServerFlying.isNoclipActive(player), "Translucent View must leave block collision enabled");
+            helper.assertFalse(ServerFlying.isTranslucentViewActive(other), "The personal setting must affect only its owner");
+            helper.assertTrue(status(player).contains("Translucent View: enabled (personal setting), active"),
+                    "Flight status must display the active personal setting");
+
+            rejects(helper, player.createCommandSourceStack(), "fly translucentView global true");
+            execute(console, "fly translucentView global true");
+            helper.assertTrue(ServerFlying.isTranslucentViewActive(other), "Players without an override must follow the global setting");
+            execute(console, "fly translucentView global false force");
+            helper.assertFalse(ServerFlying.isTranslucentViewActive(player), "The global lock must override the personal setting");
+            rejects(helper, player.createCommandSourceStack(), "fly translucentView default");
+            execute(console, "fly translucentView global true force");
+            helper.assertTrue(ServerFlying.isTranslucentViewActive(other), "The forced setting must reach other flying players");
+            execute(console, "fly translucentView global false");
+            execute(console, "fly translucentView global force false");
+            helper.assertTrue(ServerFlying.isTranslucentViewActive(player), "Unlocking must restore the personal setting");
+            execute(player, "fly");
+            helper.assertFalse(player.hasAttached(ServerFlying.ACTIVE_TRANSLUCENT_VIEW), "Disabling flight must clear client sync");
+        } finally {
+            execute(console, "fly translucentView global false force");
+            execute(console, "fly translucentView global force false");
+            execute(player, "fly translucentView default");
         }
         helper.succeed();
     }
@@ -599,16 +760,16 @@ public class FlyGameTests {
                             && status.contains("Instant stop: disabled (global default)"),
                     "Status must identify personal, default, and locked settings");
 
-            rejects(helper, player.createCommandSourceStack(), "fly permissions speed operatorsOnly true");
-            execute(console, "fly permissions speed operatorsOnly true");
+            rejects(helper, player.createCommandSourceStack(), "fly permissions set speed 2");
+            execute(console, "fly permissions set speed 2");
             helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f,
                     "Restricting speed to operators must apply immediately");
             helper.assertTrue(ServerFlying.isNoclipActive(player), "Restricting speed must leave noclip available");
-            execute(console, "fly permissions noclip operatorsOnly true");
+            execute(console, "fly permissions set noclip 2");
             helper.assertFalse(ServerFlying.isNoclipActive(player), "Restricting noclip must apply immediately");
             helper.assertTrue(player.getAbilities().flying, "Feature restrictions must leave flight available");
-            execute(console, "fly permissions speed operatorsOnly false");
-            execute(console, "fly permissions noclip operatorsOnly false");
+            execute(console, "fly permissions set speed 0");
+            execute(console, "fly permissions set noclip 0");
             helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f * 3,
                     "Reopening speed permission must restore the saved speed");
 
@@ -628,8 +789,8 @@ public class FlyGameTests {
             rejects(helper, player.createCommandSourceStack(), "fly");
         } finally {
             denied.clear();
-            execute(console, "fly permissions speed operatorsOnly false");
-            execute(console, "fly permissions noclip operatorsOnly false");
+            execute(console, "fly permissions set speed 0");
+            execute(console, "fly permissions set noclip 0");
             execute(console, "fly noclip global false force");
             execute(console, "fly noclip global force false");
             execute(player, "fly fallDamage default");
@@ -774,12 +935,12 @@ public class FlyGameTests {
         execute(original, "fly");
         server.getPlayerList().remove(original);
         try {
-            execute(console, "fly permissions fly operatorsOnly true");
+            execute(console, "fly permissions set fly 2");
             ServerPlayer denied = reconnect(helper, original);
             helper.assertFalse(denied.getAbilities().mayfly, "A saved toggle must not bypass current restrictions");
             server.getPlayerList().remove(denied);
         } finally {
-            execute(console, "fly permissions fly operatorsOnly false");
+            execute(console, "fly permissions set fly 0");
         }
         helper.assertFalse(reconnect(helper, original).getAbilities().mayfly, "A denied toggle must be cleared");
         helper.succeed();
@@ -850,7 +1011,7 @@ public class FlyGameTests {
             config = new FlyConfig(path);
             helper.assertTrue(config.serverLanguage() == null && config.playerLanguage(player) == null,
                     "Reset language defaults must survive config reload");
-            helper.assertFalse(config.operatorsOnly(FlightPermission.FLY), "Flight must be public by default");
+            helper.assertValueEqual(config.permissionLevel(FlightPermission.FLY), 0, "Flight must be public by default");
             helper.assertTrue(config.playerValue(FlightOption.SAFE_EXIT, player), "Safe noclip exit must default to on");
             helper.assertFalse(Files.readString(path).contains("bypassMovementChecks"),
                     "New configurations must omit the obsolete movement check option");
@@ -860,27 +1021,51 @@ public class FlyGameTests {
                     """);
             config = new FlyConfig(path);
             for (FlightPermission permission : FlightPermission.values()) {
-                helper.assertFalse(config.operatorsOnly(permission), "Legacy permission keys must have no effect");
+                helper.assertValueEqual(config.permissionLevel(permission), permission.defaultLevel,
+                        "Old unqualified keys must have no effect");
             }
             Files.writeString(path, """
                     bypassMovementChecks=true
                     permissions.fly.operatorsOnly=true
                     permissions.speed.operatorsOnly=true
+                    permissions.speed.level=3
                     permissions.noclip.operatorsOnly=false
+                    permissions.list.level=1
+                    permissions.set.level=4
+                    translucentView=true
+                    forceTranslucentView=true
                     """);
             config = new FlyConfig(path);
-            helper.assertTrue(config.operatorsOnly(FlightPermission.FLY) && config.operatorsOnly(FlightPermission.SPEED),
-                    "Flight and speed operator settings must be read from the configuration");
-            helper.assertFalse(config.operatorsOnly(FlightPermission.NOCLIP),
-                    "The noclip operator setting must be independent of flight and speed");
+            helper.assertTrue(config.isForced(FlightOption.TRANSLUCENT_VIEW)
+                            && config.playerValue(FlightOption.TRANSLUCENT_VIEW, player),
+                    "The global lock and value for Translucent View must load from the config");
+            config.setPlayerValue(FlightOption.TRANSLUCENT_VIEW, player, false);
+            config.setGlobalValue(FlightOption.TRANSLUCENT_VIEW, true, false);
+            helper.assertFalse(new FlyConfig(path).playerValue(FlightOption.TRANSLUCENT_VIEW, player),
+                    "The personal Translucent View setting must persist after the global lock is lifted");
+            helper.assertValueEqual(config.permissionLevel(FlightPermission.FLY), 0,
+                    "Obsolete operator restrictions must be ignored");
+            helper.assertValueEqual(config.permissionLevel(FlightPermission.SPEED), 3,
+                    "The configured speed permission level must be read");
+            helper.assertValueEqual(config.permissionLevel(FlightPermission.NOCLIP), 0,
+                    "Without a level setting, noclip must default to public");
+            helper.assertValueEqual(config.permissionLevel(FlightPermission.LIST), 1,
+                    "The list level must be read independently");
+            helper.assertValueEqual(config.permissionLevel(FlightPermission.MANAGE), 2,
+                    "The obsolete editing key must not override the default of OP level 2");
+            config.setPermissionLevel(FlightPermission.MANAGE, 3);
+            config.setPermissionLevel(FlightPermission.FLY, 2);
             config.setMaxSpeed(3.5f);
             helper.assertFalse(Files.readString(path).contains("bypassMovementChecks"),
                     "Saving the configuration must drop the obsolete movement check option");
             config.setDimensionAllowed(Level.NETHER.identifier(), false);
             config = new FlyConfig(path);
-            helper.assertTrue(config.operatorsOnly(FlightPermission.FLY), "Operators-only access must survive reload");
-            helper.assertTrue(Files.readString(path).contains("permissions.speed.operatorsOnly=true"),
-                    "Saving must write the unified setting name");
+            helper.assertValueEqual(config.permissionLevel(FlightPermission.MANAGE), 3,
+                    "The editing level must survive reload");
+            helper.assertValueEqual(config.permissionLevel(FlightPermission.FLY), 2, "Flight access must survive reload");
+            helper.assertTrue(Files.readString(path).contains("permissions.speed.level=3")
+                            && Files.readString(path).contains("permissions.manage.level=3"),
+                    "Saving must persist the configured permission levels");
             helper.assertValueEqual(config.maxSpeed(), 3.5f, "The speed cap must survive reload");
             helper.assertFalse(config.allowsDimension(Level.NETHER.identifier()), "The dimension restriction must persist");
             helper.assertTrue(config.allowsDimension(Level.OVERWORLD.identifier()), "Unlisted dimensions must allow flight");
@@ -895,9 +1080,9 @@ public class FlyGameTests {
             config.setGlobalValue(FlightOption.INSTANT_STOP, true, true);
             config.setPlayerValue(FlightOption.SAFE_EXIT, player, false);
             config.setGlobalValue(FlightOption.SAFE_EXIT, true, true);
-            config.setOperatorsOnly(FlightPermission.FLY, false);
+            config.setPermissionLevel(FlightPermission.FLY, 0);
             config = new FlyConfig(path);
-            helper.assertFalse(config.operatorsOnly(FlightPermission.FLY), "Public access must survive reload");
+            helper.assertValueEqual(config.permissionLevel(FlightPermission.FLY), 0, "Public access must survive reload");
             helper.assertTrue(config.isForced(FlightOption.SAFE_EXIT) && config.playerValue(FlightOption.SAFE_EXIT, player),
                     "The safety setting must retain its global lock after reload");
             config.setGlobalValue(FlightOption.SAFE_EXIT, true, false);
@@ -1002,15 +1187,20 @@ public class FlyGameTests {
     }
 
     private static Component systemMessage(PositionTest test) {
+        List<Component> messages = systemMessages(test);
+        return messages.isEmpty() ? Component.empty() : messages.getLast();
+    }
+
+    private static List<Component> systemMessages(PositionTest test) {
         EmbeddedChannel channel = test.channel();
         channel.runPendingTasks();
-        Component message = Component.empty();
+        List<Component> messages = new ArrayList<>();
         for (Object packet = channel.readOutbound(); packet != null; packet = channel.readOutbound()) {
             if (packet instanceof ClientboundSystemChatPacket chat) {
-                message = chat.content();
+                messages.add(chat.content());
             }
         }
-        return message;
+        return messages;
     }
 
     private static void cleanup(GameTestHelper helper, ServerPlayer player) {

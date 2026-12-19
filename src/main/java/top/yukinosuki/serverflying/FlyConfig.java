@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
@@ -41,7 +42,6 @@ final class FlyConfig {
             for (String key : properties.stringPropertyNames()) {
                 if (key.equals(FALL_DAMAGE)
                         || key.equals(FORCE_FALL_DAMAGE) || key.startsWith(PLAYER_FALL_DAMAGE)
-                        || Arrays.stream(FlightPermission.values()).anyMatch(p -> p.operatorsOnlyKey.equals(key))
                         || Arrays.stream(FlightOption.values()).anyMatch(option -> option.matches(key))) {
                     String value = properties.getProperty(key).trim();
                     if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) {
@@ -52,6 +52,14 @@ final class FlyConfig {
             }
         }
         try {
+            for (FlightPermission permission : FlightPermission.values()) {
+                String value = properties.getProperty(permission.configKey);
+                if (value != null) {
+                    int level = Integer.parseInt(value.trim());
+                    checkPermissionLevel(permission, level);
+                    properties.setProperty(permission.configKey, Integer.toString(level));
+                }
+            }
             maxSpeed = Float.parseFloat(properties.getProperty(MAX_SPEED, Float.toString(DEFAULT_MAX_SPEED)).trim());
             if (!(maxSpeed >= MIN_SPEED && maxSpeed <= DEFAULT_MAX_SPEED)) {
                 throw new IllegalArgumentException("maxSpeed must be between 0.1 and 100");
@@ -76,12 +84,20 @@ final class FlyConfig {
         }
     }
 
-    boolean operatorsOnly(FlightPermission permission) {
-        return Boolean.parseBoolean(properties.getProperty(permission.operatorsOnlyKey));
+    int permissionLevel(FlightPermission permission) {
+        String value = properties.getProperty(permission.configKey);
+        return value == null ? permission.defaultLevel : Integer.parseInt(value);
     }
 
-    void setOperatorsOnly(FlightPermission permission, boolean value) throws IOException {
-        save(permission.operatorsOnlyKey, Boolean.toString(value));
+    void setPermissionLevel(FlightPermission permission, int level) throws IOException {
+        checkPermissionLevel(permission, level);
+        save(permission.configKey, Integer.toString(level));
+    }
+
+    private static void checkPermissionLevel(FlightPermission permission, int level) {
+        if (level < 0 || level > 4) {
+            throw new IllegalArgumentException(permission.configKey + " must be an OP level from 0 to 4");
+        }
     }
 
     String serverLanguage() {
@@ -208,8 +224,8 @@ final class FlyConfig {
                 updated.store(writer, """
                         Server Flying settings.
                         maxSpeed is a multiplier (0.1 to 100). disabledDimensions is a comma-separated list of dimension IDs.
-                        Operator settings use permissions.fly.operatorsOnly, permissions.speed.operatorsOnly,
-                        and permissions.noclip.operatorsOnly. Safe noclip exit defaults to true.
+                        permissions.<feature>.level sets the minimum OP level (0 to 4).
+                        Use /fly permissions list to see the current settings. Safe noclip exit defaults to true.
                         """.stripTrailing());
             }
             try {
@@ -224,34 +240,69 @@ final class FlyConfig {
     }
 
     enum FlightPermission {
-        FLY("fly"),
-        SPEED("speed"),
-        NOCLIP("noclip");
+        FLY("fly", 0),
+        SPEED("speed", 0),
+        STATUS("status", 0),
+        LANGUAGE("language", 0),
+        FALL_DAMAGE("fallDamage", 0),
+        NOCLIP("noclip", 0),
+        TRANSLUCENT_VIEW("translucentView", 0),
+        INSTANT_STOP("instantStop", 0),
+        SAFE_EXIT("safeExit", 0),
+        MAX_SPEED("maxSpeed", 2),
+        DIMENSION("dimension", 2),
+        SERVER_LANGUAGE("serverLanguage", 2),
+        FALL_DAMAGE_GLOBAL("fallDamageGlobal", 2),
+        FALL_DAMAGE_FORCE("fallDamageForce", 2),
+        NOCLIP_GLOBAL("noclipGlobal", 2),
+        NOCLIP_FORCE("noclipForce", 2),
+        TRANSLUCENT_VIEW_GLOBAL("translucentViewGlobal", 2),
+        TRANSLUCENT_VIEW_FORCE("translucentViewForce", 2),
+        INSTANT_STOP_GLOBAL("instantStopGlobal", 2),
+        INSTANT_STOP_FORCE("instantStopForce", 2),
+        SAFE_EXIT_GLOBAL("safeExitGlobal", 2),
+        SAFE_EXIT_FORCE("safeExitForce", 2),
+        LIST("list", 2),
+        MANAGE("manage", 2);
 
         final String key;
         final PermissionNode<Boolean> node;
-        private final String operatorsOnlyKey;
+        final int defaultLevel;
+        private final String configKey;
 
-        FlightPermission(String key) {
+        FlightPermission(String key, int defaultLevel) {
             this.key = key;
-            this.node = PermissionNode.of("serverflying", key);
-            this.operatorsOnlyKey = "permissions." + key + ".operatorsOnly";
+            this.defaultLevel = defaultLevel;
+            this.node = PermissionNode.of("serverflying", key.toLowerCase(Locale.ROOT));
+            this.configKey = "permissions." + key + ".level";
         }
     }
 
     enum FlightOption {
-        NOCLIP("noclip", "forceNoclip", "noclip", false),
-        INSTANT_STOP("instantStop", "forceInstantStop", "instant stop", false),
-        SAFE_EXIT("safeExit", "forceSafeExit", "safe noclip exit", true);
+        NOCLIP(FlightPermission.NOCLIP, FlightPermission.NOCLIP_GLOBAL, FlightPermission.NOCLIP_FORCE,
+                "forceNoclip", "noclip", false),
+        TRANSLUCENT_VIEW(FlightPermission.TRANSLUCENT_VIEW, FlightPermission.TRANSLUCENT_VIEW_GLOBAL,
+                FlightPermission.TRANSLUCENT_VIEW_FORCE, "forceTranslucentView", "translucent view", false),
+        INSTANT_STOP(FlightPermission.INSTANT_STOP, FlightPermission.INSTANT_STOP_GLOBAL,
+                FlightPermission.INSTANT_STOP_FORCE, "forceInstantStop", "instant stop", false),
+        SAFE_EXIT(FlightPermission.SAFE_EXIT, FlightPermission.SAFE_EXIT_GLOBAL, FlightPermission.SAFE_EXIT_FORCE,
+                "forceSafeExit", "safe noclip exit", true);
 
         final String key;
         final String label;
+        final FlightPermission permission;
+        final FlightPermission globalPermission;
+        final FlightPermission forcePermission;
         private final String lockKey;
         private final String playerPrefix;
         private final boolean defaultValue;
 
-        FlightOption(String key, String lockKey, String label, boolean defaultValue) {
-            this.key = key;
+        FlightOption(FlightPermission permission, FlightPermission globalPermission, FlightPermission forcePermission,
+                String lockKey, String label, boolean defaultValue) {
+            this.key = permission.key;
+            this.permission = permission;
+            this.globalPermission = globalPermission;
+            this.forcePermission = forcePermission;
             this.lockKey = lockKey;
             this.label = label;
             this.playerPrefix = key + ".";

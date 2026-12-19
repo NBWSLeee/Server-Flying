@@ -4,9 +4,12 @@
   "version": "${version}",
   "name": "Server Flying",
   "description": "Server-side flight with per-player controls and optional operators-only access.",
-  "authors": ["pingplus"],
-  "contact": {},
-  "license": "All-Rights-Reserved",
+  "authors": ["MicroMoon (NBWSLeee)"],
+  "contact": {
+    "sources": "https://github.com/NBWSLeee/Server-Flying",
+    "issues": "https://github.com/NBWSLeee/Server-Flying/issues"
+  },
+  "license": "Apache-2.0",
   "environment": "*",
   "entrypoints": {
     "main": [

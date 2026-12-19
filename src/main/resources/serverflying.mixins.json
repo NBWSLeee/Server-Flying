@@ -2,8 +2,23 @@
   "required": true,
   "package": "top.yukinosuki.serverflying.mixin",
   "compatibilityLevel": "JAVA_25",
-  "mixins": ["EntityMixin", "PlayerMixin", "ServerPlayerGameModeMixin", "ServerGamePacketListenerMixin", "ServerPlayerMessageMixin", "ServerConsoleMessageMixin"],
-  "client": ["CameraMixin", "LocalPlayerMixin", "ScreenEffectRendererMixin"],
+  "mixins": ["CommandSourceStackAccessor", "EntityMixin", "PlayerMixin", "ServerPlayerGameModeMixin", "ServerGamePacketListenerMixin", "ServerPlayerMessageMixin", "ServerConsoleMessageMixin"],
+  "client": [
+    "CameraMixin",
+    "ChunkSectionLayerMixin",
+    "LevelExtractorMixin",
+    "LevelRendererMixin",
+    "LocalPlayerMixin",
+    "MovingBlockFeatureRendererMixin",
+    "RenderSectionRegionMixin",
+    "RenderSetupTextureAccessor",
+    "RenderTypeTextureAccessor",
+    "ScreenEffectRendererMixin",
+    "SectionCompilerMixin",
+    "ShaderManagerMixin",
+    "SubmitNodeCollectionMixin",
+    "TextureBindingAccessor"
+  ],
   "injectors": {
     "defaultRequire": 1
   }

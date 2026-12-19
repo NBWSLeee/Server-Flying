@@ -1,20 +1,22 @@
 package top.yukinosuki.serverflying.mixin;
 
+import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import com.llamalad7.mixinextras.sugar.Local;
+import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.ScreenEffectRenderer;
+import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
-import net.minecraft.util.ARGB;
+import net.minecraft.resources.Identifier;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.ModifyArg;
 import top.yukinosuki.serverflying.NoclipRenderState;
 
 @Mixin(ScreenEffectRenderer.class)
 abstract class ScreenEffectRendererMixin {
-    @ModifyArg(method = "submit", at = @At(value = "INVOKE", target =
-            "Lnet/minecraft/client/renderer/ScreenEffectRenderer;submitBlockSprite(Lnet/minecraft/resources/Identifier;FFFFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;I)V"),
-            index = 7)
-    private int serverflying$fadeBlockOverlay(int color, @Local(argsOnly = true) CameraRenderState camera) {
-        return camera.getDataOrDefault(NoclipRenderState.NOCLIP, false) ? ARGB.multiplyAlpha(color, 0.25f) : color;
+    @WrapWithCondition(method = "submit", at = @At(value = "INVOKE", target =
+            "Lnet/minecraft/client/renderer/ScreenEffectRenderer;submitBlockSprite(Lnet/minecraft/resources/Identifier;FFFFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;I)V"))
+    private boolean serverflying$showBlockOverlay(Identifier texture, float u0, float v0, float u1, float v1,
+            PoseStack pose, SubmitNodeCollector collector, int color, @Local(argsOnly = true) CameraRenderState camera) {
+        return !NoclipRenderState.active(camera);
     }
 }
