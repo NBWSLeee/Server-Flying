@@ -30,9 +30,6 @@ final class FlyConfig {
     private static final String DISABLED_DIMENSIONS = "disabledDimensions";
     private static final String SERVER_LANGUAGE = "language.server";
     private static final String PLAYER_LANGUAGE_PREFIX = "language.player.";
-    private static final String FALL_DAMAGE = "fallDamage";
-    private static final String FORCE_FALL_DAMAGE = "forceFallDamage";
-    private static final String PLAYER_FALL_DAMAGE = "fallDamage.";
     private final Path path;
     private Properties properties = new Properties();
     private float maxSpeed = DEFAULT_MAX_SPEED;
@@ -47,8 +44,7 @@ final class FlyConfig {
             }
             properties.remove("bypassMovementChecks");
             for (String key : properties.stringPropertyNames()) {
-                if (key.equals(FALL_DAMAGE)
-                        || key.startsWith(ACTION_BAR_PREFIX) || key.equals(FORCE_FALL_DAMAGE) || key.startsWith(PLAYER_FALL_DAMAGE)
+                if (key.startsWith(ACTION_BAR_PREFIX)
                         || Arrays.stream(FlightOption.values()).anyMatch(option -> option.matches(key))) {
                     String value = properties.getProperty(key).trim();
                     if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) {
@@ -220,14 +216,6 @@ final class FlyConfig {
         disabledDimensions = Set.copyOf(updated);
     }
 
-    boolean globalFallDamage() {
-        return Boolean.parseBoolean(properties.getProperty(FALL_DAMAGE));
-    }
-
-    boolean forceFallDamage() {
-        return Boolean.parseBoolean(properties.getProperty(FORCE_FALL_DAMAGE));
-    }
-
     boolean globalValue(FlightOption option) {
         return Boolean.parseBoolean(properties.getProperty(option.key, Boolean.toString(option.defaultValue)));
     }
@@ -241,17 +229,8 @@ final class FlyConfig {
         return isForced(option) || override == null ? globalValue(option) : Boolean.parseBoolean(override);
     }
 
-    boolean fallDamage(UUID player) {
-        String override = properties.getProperty(PLAYER_FALL_DAMAGE + player);
-        return forceFallDamage() || override == null ? globalFallDamage() : Boolean.parseBoolean(override);
-    }
-
     String source(FlightOption option, UUID player) {
         return settingSource(isForced(option), option.playerKey(player));
-    }
-
-    String fallDamageSource(UUID player) {
-        return settingSource(forceFallDamage(), PLAYER_FALL_DAMAGE + player);
     }
 
     private String settingSource(boolean forced, String playerKey) {
@@ -261,24 +240,12 @@ final class FlyConfig {
         return properties.containsKey(playerKey) ? "setting.source.personal" : "setting.source.global";
     }
 
-    void setGlobalFallDamage(boolean enabled, boolean forced) throws IOException {
-        Properties updated = new Properties();
-        updated.putAll(properties);
-        updated.setProperty(FALL_DAMAGE, Boolean.toString(enabled));
-        updated.setProperty(FORCE_FALL_DAMAGE, Boolean.toString(forced));
-        save(updated);
-    }
-
     void setGlobalValue(FlightOption option, boolean enabled, boolean forced) throws IOException {
         Properties updated = new Properties();
         updated.putAll(properties);
         updated.setProperty(option.key, Boolean.toString(enabled));
         updated.setProperty(option.lockKey, Boolean.toString(forced));
         save(updated);
-    }
-
-    void setPlayerFallDamage(UUID player, Boolean enabled) throws IOException {
-        save(PLAYER_FALL_DAMAGE + player, enabled == null ? null : enabled.toString());
     }
 
     void setPlayerValue(FlightOption option, UUID player, Boolean enabled) throws IOException {
@@ -386,6 +353,8 @@ final class FlyConfig {
     }
 
     enum FlightOption {
+        FALL_DAMAGE(FlightPermission.FALL_DAMAGE, FlightPermission.FALL_DAMAGE_GLOBAL, FlightPermission.FALL_DAMAGE_FORCE,
+                "forceFallDamage", "fall damage", false),
         NOCLIP(FlightPermission.NOCLIP, FlightPermission.NOCLIP_GLOBAL, FlightPermission.NOCLIP_FORCE,
                 "forceNoclip", "noclip", false),
         TRANSLUCENT_VIEW(FlightPermission.TRANSLUCENT_VIEW, FlightPermission.TRANSLUCENT_VIEW_GLOBAL,

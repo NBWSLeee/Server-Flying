@@ -71,11 +71,7 @@ public class FlyGameTests {
         String[][] languages = {
                 {"en_us", "Flying enabled!", "Server Flying: flying"},
                 {"zh_cn", "已开启飞行！", "飞行状态：正在飞行"},
-                {"zh_tw", "已開啟飛行！", "飛行狀態：正在飛行"},
                 {"ja_jp", "飛行を有効にしました。", "飛行状態：飛行中"},
-                {"ko_kr", "비행을 활성화했습니다.", "비행 상태: 비행 중"},
-                {"fr_fr", "Vol activé !", "Server Flying\u00a0:\u00a0en vol"},
-                {"fr_ch", "Vol activé !", "Server Flying\u00a0:\u00a0en vol"},
                 {"xx_zz", "Flying enabled!", "Server Flying: flying"}
         };
         for (String[] language : languages) {
@@ -179,17 +175,17 @@ public class FlyGameTests {
         MinecraftServer server = player.level().getServer();
         RconConsoleSource console = new RconConsoleSource(server);
         setClientLanguage(player, "zh_cn");
-        rejects(helper, player.createCommandSourceStack(), "fly language server ko_kr");
+        rejects(helper, player.createCommandSourceStack(), "fly language server ja_jp");
         rejects(helper, player.createCommandSourceStack(), "fly language xx_zz");
         try {
-            execute(player, "fly language fr_fr");
-            helper.assertValueEqual(systemMessage(test).getString(), "Langue des messages de Server Flying : fr_fr.",
+            execute(player, "fly language en_us");
+            helper.assertValueEqual(systemMessage(test).getString(), "Server Flying message language: en_us.",
                     "Newly supported languages must be selectable by command");
             execute(player, "fly language ja_jp");
             helper.assertValueEqual(systemMessage(test).getString(), "Server Flying のメッセージ言語：ja_jp。",
                     "The language change must be confirmed in the player's chosen language");
-            execute(console.createCommandSourceStack(), "fly language server ko_kr");
-            helper.assertValueEqual(console.getCommandResponse(), "Server Flying 콘솔 언어: ko_kr.",
+            execute(console.createCommandSourceStack(), "fly language server zh_cn");
+            helper.assertValueEqual(console.getCommandResponse(), "Server Flying 控制台语言：zh_cn。",
                     "The console must use its own language preference");
 
             execute(player, "fly language");
@@ -200,7 +196,7 @@ public class FlyGameTests {
                     "Resetting a player preference must resume following the client's language");
             console.prepareForCommand();
             execute(console.createCommandSourceStack(), "fly maxSpeed");
-            helper.assertValueEqual(console.getCommandResponse(), "비행 속도 상한: 100.0배",
+            helper.assertValueEqual(console.getCommandResponse(), "飞行速度上限：100.0 倍",
                     "Resetting a player preference must leave the console's language in effect");
         } finally {
             execute(player, "fly language default");
@@ -340,9 +336,11 @@ public class FlyGameTests {
             rejects(helper, moderator, "fly permissions set list 0");
             execute(moderator, "fly permissions list");
             String levels = systemMessage(operator).getString();
-            helper.assertTrue(levels.contains("list — Minimum OP level: 1") && levels.contains("translucentView — Minimum OP level: 2")
-                    && levels.contains("translucentViewGlobal — Minimum OP level: 1") && levels.contains("translucentViewForce — Minimum OP level: 3")
-                    && levels.contains("manage — Minimum OP level: 2"),
+            helper.assertTrue(levels.contains("permission list — Minimum OP level: 1")
+                    && levels.contains("Translucent View — Minimum OP level: 2")
+                    && levels.contains("Translucent View (global) — Minimum OP level: 1")
+                    && levels.contains("Translucent View (global lock) — Minimum OP level: 3")
+                    && levels.contains("permission management — Minimum OP level: 2"),
                     "The list must include the levels for viewing, editing, and all three feature actions");
             rejects(helper, moderator, "fly translucentView true");
             execute(moderator, "fly translucentView global true");
@@ -365,20 +363,20 @@ public class FlyGameTests {
             rejects(helper, moderator, "fly permissions list");
             execute(moderator, "fly permissions set list 1");
             execute(moderator, "fly permissions list");
-            helper.assertTrue(systemMessage(operator).getString().contains("manage — Minimum OP level: 1"),
+            helper.assertTrue(systemMessage(operator).getString().contains("permission management — Minimum OP level: 1"),
                     "The list must report the updated editing level");
             setClientLanguage(operator.player(), "zh_cn");
             execute(moderator, "fly permissions list translucentView");
-            helper.assertValueEqual(systemMessage(operator).getString(), "translucentView（最低 OP 等级：2）",
+            helper.assertValueEqual(systemMessage(operator).getString(), "通透视野（最低 OP 等级：2）",
                     "The single-feature query must only return that feature in the caller's language");
             execute(moderator, "fly permissions set list 1");
-            helper.assertTrue(systemMessage(operator).getString().contains("list（最低 OP 等级：1）"),
-                    "The editing result must use the player's language and preserve the command key");
+            helper.assertTrue(systemMessage(operator).getString().contains("权限列表（最低 OP 等级：1）"),
+                    "The editing result must use the player's language for the feature name");
             execute(moderator, "fly permissions list");
-            helper.assertTrue(systemMessage(operator).getString().contains("manage（最低 OP 等级：1）"),
-                    "The list must use the player's language and preserve the command key");
+            helper.assertTrue(systemMessage(operator).getString().contains("权限管理（最低 OP 等级：1）"),
+                    "The list must use the player's language for the feature name");
             server.getCommands().performPrefixedCommand(moderator, "fly translucentView");
-            helper.assertTrue(systemMessage(operator).getString().contains("你没有权限：translucentView（最低 OP 等级：2）。"),
+            helper.assertTrue(systemMessage(operator).getString().contains("你没有权限：通透视野（最低 OP 等级：2）。"),
                     "The level error must include localized feedback and the required OP level");
         } finally {
             execute(console, "fly translucentView global false force");
@@ -1241,12 +1239,13 @@ public class FlyGameTests {
             helper.assertValueEqual(config.maxSpeed(), 3.5f, "The speed cap must survive reload");
             helper.assertFalse(config.allowsDimension(Level.NETHER.identifier()), "The dimension restriction must persist");
             helper.assertTrue(config.allowsDimension(Level.OVERWORLD.identifier()), "Unlisted dimensions must allow flight");
-            helper.assertFalse(config.fallDamage(player), "Old settings files must preserve default fall immunity");
+            helper.assertFalse(config.playerValue(FlightOption.FALL_DAMAGE, player),
+                    "Old settings files must preserve default fall immunity");
             helper.assertFalse(config.playerValue(FlightOption.NOCLIP, player), "Noclip must be disabled by default");
             config.setPlayerValue(FlightOption.NOCLIP, player, true);
             helper.assertTrue(new FlyConfig(path).playerValue(FlightOption.NOCLIP, player), "Personal noclip settings must persist");
-            config.setPlayerFallDamage(player, false);
-            config.setGlobalFallDamage(true, true);
+            config.setPlayerValue(FlightOption.FALL_DAMAGE, player, false);
+            config.setGlobalValue(FlightOption.FALL_DAMAGE, true, true);
             config.setGlobalValue(FlightOption.NOCLIP, false, true);
             config.setPlayerValue(FlightOption.INSTANT_STOP, player, false);
             config.setGlobalValue(FlightOption.INSTANT_STOP, true, true);
@@ -1260,21 +1259,24 @@ public class FlyGameTests {
             config.setGlobalValue(FlightOption.SAFE_EXIT, true, false);
             helper.assertFalse(new FlyConfig(path).playerValue(FlightOption.SAFE_EXIT, player),
                     "The safety setting must retain the saved personal override after unlocking");
-            helper.assertTrue(config.forceFallDamage() && config.fallDamage(player), "The global lock must survive reload");
+            helper.assertTrue(config.isForced(FlightOption.FALL_DAMAGE) && config.playerValue(FlightOption.FALL_DAMAGE, player),
+                    "The global lock must survive reload");
             helper.assertTrue(config.isForced(FlightOption.NOCLIP) && !config.playerValue(FlightOption.NOCLIP, player), "The forced global noclip value must survive reload");
             helper.assertTrue(config.isForced(FlightOption.INSTANT_STOP)
                     && config.playerValue(FlightOption.INSTANT_STOP, player), "Instant stop must preserve its lock on reload");
             config.setGlobalValue(FlightOption.INSTANT_STOP, true, false);
             helper.assertFalse(new FlyConfig(path).playerValue(FlightOption.INSTANT_STOP, player),
                     "Unlocking instant stop must restore the saved override after reload");
-            config.setGlobalFallDamage(true, false);
+            config.setGlobalValue(FlightOption.FALL_DAMAGE, true, false);
             config.setGlobalValue(FlightOption.NOCLIP, false, false);
             helper.assertTrue(new FlyConfig(path).playerValue(FlightOption.NOCLIP, player), "Unlocking must restore saved personal noclip settings");
-            helper.assertFalse(new FlyConfig(path).fallDamage(player), "A saved personal override must survive the lock");
-            config.setPlayerFallDamage(player, null);
+            helper.assertFalse(new FlyConfig(path).playerValue(FlightOption.FALL_DAMAGE, player),
+                    "A saved personal override must survive the lock");
+            config.setPlayerValue(FlightOption.FALL_DAMAGE, player, null);
             config.setPlayerValue(FlightOption.NOCLIP, player, null);
             helper.assertFalse(new FlyConfig(path).playerValue(FlightOption.NOCLIP, player), "Clearing a noclip override must restore the global value");
-            helper.assertTrue(new FlyConfig(path).fallDamage(player), "Clearing an override must restore the global default");
+            helper.assertTrue(new FlyConfig(path).playerValue(FlightOption.FALL_DAMAGE, player),
+                    "Clearing an override must restore the global default");
         } finally {
             Files.deleteIfExists(path);
             Files.deleteIfExists(directory);

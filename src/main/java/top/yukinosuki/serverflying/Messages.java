@@ -64,16 +64,6 @@ public final class Messages {
             return null;
         }
         String locale = language.trim().toLowerCase(Locale.ROOT).replace('-', '_');
-        if (LANGUAGES.containsKey(locale)) {
-            return locale;
-        }
-        locale = switch (locale) {
-            case "zh", "zh_sg" -> "zh_cn";
-            case "zh_mo" -> "zh_hk";
-            case "ja" -> "ja_jp";
-            case "ko" -> "ko_kr";
-            default -> locale;
-        };
         return LANGUAGES.containsKey(locale) ? locale : null;
     }
 

@@ -17,6 +17,7 @@
   "serverflying.state.allowed": "許可",
   "serverflying.state.active": "適用中",
   "serverflying.state.inactive": "未適用",
+  "serverflying.option.fallDamage": "落下ダメージ",
   "serverflying.option.noclip": "すり抜け",
   "serverflying.option.translucentView": "半透明表示",
   "serverflying.option.instantStop": "即時停止",
@@ -79,9 +80,5 @@
   "serverflying.error.grant_duration": "30s、10m、2h、1d などの形式で入力してください。最長は 30 日です。",
   "serverflying.error.preset_name": "プリセット名には英数字、アンダースコア、ハイフンを 1〜24 文字使えます。",
   "serverflying.error.preset_limit": "飛行速度プリセットは %1$s 件まで保存できます。",
-  "serverflying.error.preset_missing": "飛行速度プリセット %1$s は存在しません。",
-  "serverflying.permission.fly": "飛行",
-  "serverflying.permission.noclip": "すり抜け",
-  "serverflying.permission.speed": "速度変更",
-  "serverflying.option.fall_damage": "落下ダメージ"
+  "serverflying.error.preset_missing": "飛行速度プリセット %1$s は存在しません。"
 }

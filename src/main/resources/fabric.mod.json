@@ -3,7 +3,7 @@
   "id": "serverflying",
   "version": "${version}",
   "name": "Server Flying",
-  "description": "Server-side flight with per-player controls and optional operators-only access.",
+  "description": "Server-side flight with per-player controls and fine-grained OP-level permissions.",
   "authors": ["MicroMoon (NBWSLeee)"],
   "contact": {
     "sources": "https://github.com/NBWSLeee/Server-Flying",

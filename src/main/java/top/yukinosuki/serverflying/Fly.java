@@ -96,7 +96,7 @@ public final class Fly {
                         .executes(context -> showActionBar(context.getSource()))
                         .then(Commands.argument("enabled", BooleanArgument.bool())
                                 .executes(context -> setActionBar(context.getSource(), BooleanArgument.getBool(context, "enabled")))))
-                .then(fallDamageCommand())
+                .then(flightOptionCommand(FlightOption.FALL_DAMAGE))
                 .then(flightOptionCommand(FlightOption.NOCLIP))
                 .then(flightOptionCommand(FlightOption.TRANSLUCENT_VIEW))
                 .then(flightOptionCommand(FlightOption.INSTANT_STOP))
@@ -426,10 +426,17 @@ public final class Fly {
     }
 
     private static void saveSetting(ConfigChange change) throws CommandSyntaxException {
+        saveSetting(change, "Could not save a Server Flying setting");
+    }
+
+    private static void saveSetting(ConfigChange change, String logMessage, Object... logArguments)
+            throws CommandSyntaxException {
         try {
             change.save();
         } catch (IOException exception) {
-            ServerFlying.LOGGER.error("Could not save a Server Flying setting", exception);
+            Object[] arguments = Arrays.copyOf(logArguments, logArguments.length + 1);
+            arguments[logArguments.length] = exception;
+            ServerFlying.LOGGER.error(logMessage, arguments);
             throw error("save_failed");
         }
     }
@@ -476,16 +483,14 @@ public final class Fly {
         if (!server) {
             requireAccess(source, FlightPermission.LANGUAGE);
         }
-        try {
+        UUID player = server ? null : source.getPlayerOrException().getUUID();
+        saveSetting(() -> {
             if (server) {
                 config.setServerLanguage(language);
             } else {
-                config.setPlayerLanguage(source.getPlayerOrException().getUUID(), language);
+                config.setPlayerLanguage(player, language);
             }
-        } catch (IOException exception) {
-            ServerFlying.LOGGER.error("Could not save the Server Flying language preference", exception);
-            throw error("save_failed");
-        }
+        }, "Could not save the Server Flying language preference");
         return showLanguage(source, server);
     }
 
@@ -525,13 +530,18 @@ public final class Fly {
     }
 
     private static Component permissionLevelText(String key, int level) {
-        return message("permission.minimum_level", key, level);
+        return message("permission.minimum_level", permissionName(key), level);
     }
 
-    private LiteralArgumentBuilder<CommandSourceStack> fallDamageCommand() {
-        return settingCommand("fallDamage", FlightPermission.FALL_DAMAGE, FlightPermission.FALL_DAMAGE_GLOBAL,
-                FlightPermission.FALL_DAMAGE_FORCE, "option.fall_damage", config::fallDamage, config::fallDamageSource,
-                config::globalFallDamage, config::forceFallDamage, this::setPlayerFallDamage, this::setGlobalFallDamage);
+    private static Component permissionName(String key) {
+        if (key.endsWith("Global")) {
+            return message("permission.suffix.global", permissionName(key.substring(0, key.length() - "Global".length())));
+        }
+        if (key.endsWith("Force")) {
+            return message("permission.suffix.force", permissionName(key.substring(0, key.length() - "Force".length())));
+        }
+        return message(Arrays.stream(FlightOption.values()).anyMatch(option -> option.key.equals(key))
+                ? "option." + key : "permission." + key);
     }
 
     private LiteralArgumentBuilder<CommandSourceStack> flightOptionCommand(FlightOption option) {
@@ -779,12 +789,7 @@ public final class Fly {
     }
 
     private int setMaxSpeed(CommandSourceStack source, float speed) throws CommandSyntaxException {
-        try {
-            config.setMaxSpeed(speed);
-        } catch (IOException exception) {
-            ServerFlying.LOGGER.error("Could not save the maximum flight speed", exception);
-            throw error("save_failed");
-        }
+        saveSetting(() -> config.setMaxSpeed(speed), "Could not save the maximum flight speed");
         tick(source.getServer());
         source.sendSuccess(() -> message("speed.maximum_set", speed), true);
         return 1;
@@ -799,12 +804,7 @@ public final class Fly {
     private int setDimensionAllowed(CommandSourceStack source, ServerLevel level, boolean allowed)
             throws CommandSyntaxException {
         Identifier id = level.dimension().identifier();
-        try {
-            config.setDimensionAllowed(id, allowed);
-        } catch (IOException exception) {
-            ServerFlying.LOGGER.error("Could not save the Server Flying setting for {}", id, exception);
-            throw error("save_failed");
-        }
+        saveSetting(() -> config.setDimensionAllowed(id, allowed), "Could not save the Server Flying setting for {}", id);
         tick(source.getServer());
         source.sendSuccess(() -> message("dimension.setting", id.toString(), enabledText(allowed)), true);
         return 1;
@@ -848,7 +848,8 @@ public final class Fly {
                         message(allowsDimension(player) ? "state.allowed" : "state.disabled"))).append("\n")
                 .append(message("status.fall_damage", enabledText(fallDamageEnabled(player)),
                         message(canUseFeature(player, FlightPermission.FALL_DAMAGE)
-                                ? config.fallDamageSource(id) : settingSource(config.forceFallDamage())))).append("\n")
+                                ? config.source(FlightOption.FALL_DAMAGE, id)
+                                : settingSource(config.isForced(FlightOption.FALL_DAMAGE))))).append("\n")
                 .append(message("status.noclip", enabledText(config.playerValue(FlightOption.NOCLIP, id)),
                         message(config.source(FlightOption.NOCLIP, id)),
                         message(ServerFlying.isNoclipActive(player) ? "state.active" : "state.inactive"))).append("\n")
@@ -885,35 +886,6 @@ public final class Fly {
         return forced ? "setting.source.locked" : "setting.source.global";
     }
 
-    private int setPlayerFallDamage(CommandSourceStack source, Boolean enabled) throws CommandSyntaxException {
-        requireAccess(source, FlightPermission.FALL_DAMAGE);
-        if (config.forceFallDamage()) {
-            throw error("setting_locked", message("option.fall_damage"));
-        }
-        UUID player = source.getPlayerOrException().getUUID();
-        try {
-            config.setPlayerFallDamage(player, enabled);
-        } catch (IOException exception) {
-            ServerFlying.LOGGER.error("Could not save player fall damage setting for {}", player, exception);
-            throw error("save_failed");
-        }
-        source.sendSuccess(() -> message(enabled == null ? "setting.personal_default" : "setting.personal",
-                message("option.fall_damage"), enabledText(config.fallDamage(player))), false);
-        return 1;
-    }
-
-    private int setGlobalFallDamage(CommandSourceStack source, boolean enabled, boolean forced)
-            throws CommandSyntaxException {
-        try {
-            config.setGlobalFallDamage(enabled, forced);
-        } catch (IOException exception) {
-            ServerFlying.LOGGER.error("Could not save global fall damage setting", exception);
-            throw error("save_failed");
-        }
-        announceGlobalSetting(source, "option.fall_damage", enabled, forced);
-        return 1;
-    }
-
     private int setFlightOption(CommandSourceStack source, FlightOption option, Boolean enabled)
             throws CommandSyntaxException {
         requireAccess(source, option.permission);
@@ -921,13 +893,8 @@ public final class Fly {
             throw error("setting_locked", message("option." + option.key));
         }
         ServerPlayer player = source.getPlayerOrException();
-        try {
-            config.setPlayerValue(option, player.getUUID(), enabled);
-        } catch (IOException exception) {
-            ServerFlying.LOGGER.error("Could not save Server Flying {} setting for {}",
-                    option.label, player.getUUID(), exception);
-            throw error("save_failed");
-        }
+        saveSetting(() -> config.setPlayerValue(option, player.getUUID(), enabled),
+                "Could not save Server Flying {} setting for {}", option.label, player.getUUID());
         refreshFlightOptions(player);
         source.sendSuccess(() -> message(enabled == null ? "setting.personal_default" : "setting.personal",
                 message("option." + option.key), enabledText(config.playerValue(option, player.getUUID()))), false);
@@ -936,12 +903,8 @@ public final class Fly {
 
     private int setGlobalFlightOption(CommandSourceStack source, FlightOption option,
             boolean enabled, boolean forced) throws CommandSyntaxException {
-        try {
-            config.setGlobalValue(option, enabled, forced);
-        } catch (IOException exception) {
-            ServerFlying.LOGGER.error("Could not save the global Server Flying {} setting", option.label, exception);
-            throw error("save_failed");
-        }
+        saveSetting(() -> config.setGlobalValue(option, enabled, forced),
+                "Could not save the global Server Flying {} setting", option.label);
         for (ServerPlayer player : source.getServer().getPlayerList().getPlayers()) {
             refreshFlightOptions(player);
         }
@@ -978,7 +941,7 @@ public final class Fly {
 
     private boolean fallDamageEnabled(ServerPlayer player) {
         return canUseFeature(player, FlightPermission.FALL_DAMAGE)
-                ? config.fallDamage(player.getUUID()) : config.globalFallDamage();
+                ? config.playerValue(FlightOption.FALL_DAMAGE, player.getUUID()) : config.globalValue(FlightOption.FALL_DAMAGE);
     }
 
     float flightMovementLimitSquared(ServerPlayer player, float vanillaLimitSquared) {
