@@ -48,6 +48,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
+import net.minecraft.server.permissions.PermissionLevel;
 import net.minecraft.server.players.NameAndId;
 import net.minecraft.server.rcon.RconConsoleSource;
 import net.minecraft.util.ProblemReporter;
@@ -278,7 +279,7 @@ public class FlyGameTests {
         NameAndId operatorId = new NameAndId(operatorPlayer.getGameProfile());
         CommandSourceStack console = server.createCommandSourceStack();
         server.getPlayerList().op(operatorId, Optional.of(LevelBasedPermissionSet.GAMEMASTER), Optional.empty());
-        CommandSourceStack ordinary = player.createCommandSourceStack().withPermission(LevelBasedPermissionSet.ALL);
+        CommandSourceStack ordinary = player.createCommandSourceStack().withPermission(LevelBasedPermissionSet.forLevel(PermissionLevel.ALL));
         CommandSourceStack operator = operatorPlayer.createCommandSourceStack();
         helper.assertTrue(clientHasFlyCommand(player), "Ordinary players must receive the public flight command");
         rejects(helper, operator, "fly operatorsOnly true");
@@ -1128,7 +1129,7 @@ public class FlyGameTests {
     public void fallDamageFollowsPersonalAndForcedGlobalSettings(GameTestHelper helper) throws CommandSyntaxException {
         ServerPlayer player = player(helper, GameType.SURVIVAL);
         ServerPlayer other = player(helper, GameType.SURVIVAL);
-        CommandSourceStack ordinary = player.createCommandSourceStack().withPermission(LevelBasedPermissionSet.ALL);
+        CommandSourceStack ordinary = player.createCommandSourceStack().withPermission(LevelBasedPermissionSet.forLevel(PermissionLevel.ALL));
         CommandSourceStack console = helper.getLevel().getServer().createCommandSourceStack();
         execute(player, "fly");
         execute(other, "fly");
@@ -1390,7 +1391,7 @@ public class FlyGameTests {
     }
 
     private static void execute(ServerPlayer player, String command) throws CommandSyntaxException {
-        execute(player.createCommandSourceStack().withPermission(LevelBasedPermissionSet.ALL), command);
+        execute(player.createCommandSourceStack().withPermission(LevelBasedPermissionSet.forLevel(PermissionLevel.ALL)), command);
     }
 
     private static void execute(CommandSourceStack source, String command) throws CommandSyntaxException {

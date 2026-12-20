@@ -2,6 +2,7 @@ package top.yukinosuki.serverflying;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
@@ -58,8 +59,7 @@ final class NoclipExit {
             AABB box = player.getDimensions(Pose.STANDING).makeBoundingBox(position);
             BlockState ground = level.getBlockState(floor);
             if (box.maxY <= level.getMaxY() && level.getWorldBorder().isWithinBounds(box)
-                    && level.hasChunksAt(BlockPos.containing(box.minX, box.minY, box.minZ),
-                            BlockPos.containing(box.maxX, box.maxY, box.maxZ))
+                    && chunksLoaded(level, box)
                     && ground.isFaceSturdy(level, floor, Direction.UP) && !dangerous(ground)
                     && level.noBlockCollision(player, box, true)
                     && level.getBlockStatesIfLoaded(box).noneMatch(NoclipExit::dangerous)) {
@@ -68,6 +68,21 @@ final class NoclipExit {
             }
         }
         return best;
+    }
+
+    private static boolean chunksLoaded(ServerLevel level, AABB box) {
+        int minChunkX = SectionPos.blockToSectionCoord(box.minX);
+        int maxChunkX = SectionPos.blockToSectionCoord(box.maxX);
+        int minChunkZ = SectionPos.blockToSectionCoord(box.minZ);
+        int maxChunkZ = SectionPos.blockToSectionCoord(box.maxZ);
+        for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
+            for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
+                if (!level.getChunkSource().hasChunk(chunkX, chunkZ)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private static boolean dangerous(BlockState state) {

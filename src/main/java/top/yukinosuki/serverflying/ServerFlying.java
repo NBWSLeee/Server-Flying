@@ -20,15 +20,15 @@ import org.slf4j.LoggerFactory;
 
 public class ServerFlying implements ModInitializer {
     static final Logger LOGGER = LoggerFactory.getLogger("Server Flying");
-    static final AttachmentType<Boolean> ACTIVE_NOCLIP = AttachmentRegistry.<Boolean>builder()
-            .syncWith(ByteBufCodecs.BOOL, AttachmentSyncPredicate.targetOnly())
-            .buildAndRegister(Identifier.fromNamespaceAndPath("serverflying", "active_noclip"));
-    static final AttachmentType<Boolean> ACTIVE_INSTANT_STOP = AttachmentRegistry.<Boolean>builder()
-            .syncWith(ByteBufCodecs.BOOL, AttachmentSyncPredicate.targetOnly())
-            .buildAndRegister(Identifier.fromNamespaceAndPath("serverflying", "active_instant_stop"));
-    static final AttachmentType<Boolean> ACTIVE_TRANSLUCENT_VIEW = AttachmentRegistry.<Boolean>builder()
-            .syncWith(ByteBufCodecs.BOOL, AttachmentSyncPredicate.targetOnly())
-            .buildAndRegister(Identifier.fromNamespaceAndPath("serverflying", "active_translucent_view"));
+    static final AttachmentType<Boolean> ACTIVE_NOCLIP = AttachmentRegistry.create(
+            Identifier.fromNamespaceAndPath("serverflying", "active_noclip"),
+            builder -> builder.syncWith(ByteBufCodecs.BOOL, AttachmentSyncPredicate.targetOnly()));
+    static final AttachmentType<Boolean> ACTIVE_INSTANT_STOP = AttachmentRegistry.create(
+            Identifier.fromNamespaceAndPath("serverflying", "active_instant_stop"),
+            builder -> builder.syncWith(ByteBufCodecs.BOOL, AttachmentSyncPredicate.targetOnly()));
+    static final AttachmentType<Boolean> ACTIVE_TRANSLUCENT_VIEW = AttachmentRegistry.create(
+            Identifier.fromNamespaceAndPath("serverflying", "active_translucent_view"),
+            builder -> builder.syncWith(ByteBufCodecs.BOOL, AttachmentSyncPredicate.targetOnly()));
     private static FlyConfig config;
     private static Fly fly;
 
