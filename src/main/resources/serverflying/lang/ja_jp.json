@@ -80,5 +80,21 @@
   "serverflying.error.grant_duration": "30s、10m、2h、1d などの形式で入力してください。最長は 30 日です。",
   "serverflying.error.preset_name": "プリセット名には英数字、アンダースコア、ハイフンを 1〜24 文字使えます。",
   "serverflying.error.preset_limit": "飛行速度プリセットは %1$s 件まで保存できます。",
-  "serverflying.error.preset_missing": "飛行速度プリセット %1$s は存在しません。"
+  "serverflying.error.preset_missing": "飛行速度プリセット %1$s は存在しません。",
+  "serverflying.permission.suffix.global": "%1$s（全体）",
+  "serverflying.permission.suffix.force": "%1$s（全体固定）",
+  "serverflying.permission.fly": "飛行",
+  "serverflying.permission.speed": "速度変更",
+  "serverflying.permission.status": "飛行状態",
+  "serverflying.permission.language": "言語設定",
+  "serverflying.permission.preset": "速度プリセット",
+  "serverflying.permission.actionBar": "アクションバー",
+  "serverflying.permission.maxSpeed": "最大速度",
+  "serverflying.permission.dimension": "ディメンションアクセス",
+  "serverflying.permission.dimensionSpeed": "ディメンション速度制限",
+  "serverflying.permission.player": "プレイヤー管理",
+  "serverflying.permission.grant": "一時的な飛行許可",
+  "serverflying.permission.serverLanguage": "サーバー言語",
+  "serverflying.permission.list": "権限リスト",
+  "serverflying.permission.manage": "権限管理"
 }
