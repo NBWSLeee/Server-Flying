@@ -12,7 +12,7 @@ Server Flying adds `/fly` to Fabric servers. Players can toggle flight, adjust t
 
 | Minecraft | Mod version | Source branch | Java | Fabric Loader | Fabric API |
 | --- | --- | --- | --- | --- | --- |
-| 26.4 | `1.5.1+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
+| 26.4 | `1.6.0+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
 
 ## Installation
 
@@ -23,48 +23,68 @@ Server Flying adds `/fly` to Fabric servers. Players can toggle flight, adjust t
 
 ## Commands
 
-Flight is available to everyone by default. Personal commands require `fly` access as well as the listed feature permission. See [Permissions](#permissions) for the default OP levels and how to change them.
+Flight is available to everyone by default. Personal commands require `fly` access as well as the listed feature permission. Run `/fly` to toggle flight. To check a setting without changing it, omit its value. See [Permissions](#permissions) for the default OP levels and how to change them.
 
 | Command | Action | Permission keys |
 | --- | --- | --- |
-| `/fly` | Toggle your flight | `fly` |
+| `/fly [true\|false]` | Toggle your flight or set it explicitly | `fly` |
 | `/fly status` | Show your flight state, speeds, current dimension, settings, and permissions | `status` |
 | `/fly language [language]` | Show or set your message language. Use `default` to follow your Minecraft language | `language` |
 | `/fly language server [language]` | Show or set the console message language. Use `default` to restore English | `serverLanguage` |
-| `/fly <speed>` | Set a speed multiplier from `0.1` up to the server limit while your flight is enabled. `1` is vanilla flight speed | `speed` |
-| `/fly maxSpeed [limit]` | Show or set the server speed limit from `0.1` to `100` | `maxSpeed` |
+| `/fly speed [multiplier]` | Show your speed and limits, or set a multiplier from `0.1` up to your effective limit while flight is enabled. `1` is vanilla flight speed | `speed` |
+| `/fly speed preset list` | List your saved speed presets | `speed`, `preset` |
+| `/fly speed preset save <name> <speed>` | Save or replace one of your flight speed presets | `speed`, `preset` |
+| `/fly speed preset use <name>` | Switch to a saved speed while your flight is enabled | `speed`, `preset` |
+| `/fly speed preset remove <name>` | Delete one of your saved speed presets | `speed`, `preset` |
+| `/fly maxSpeed [limit\|default]` | Show or set the server speed limit from `0.1` to `100`, or reset it to `100` | `maxSpeed` |
+| `/fly maxSpeed dimension <dimension> [limit\|default]` | Show, set, or reset a dimension's flight speed limit | `dimensionSpeed` |
 | `/fly dimension <dimension> [true\|false]` | Show or set whether mod flight is allowed in that dimension | `dimension` |
-| `/fly fallDamage [true\|false]` | Toggle or set your fall damage | `fallDamage` |
+| `/fly player <player> [true\|false]` | Inspect or set Server Flying for an online player | `player` |
+| `/fly player <player> grant` | Show an online player's current temporary grant | `grant` |
+| `/fly player <player> grant <duration> [slowFall]` | Give or renew temporary flight access for an online player | `grant` |
+| `/fly player <player> grant revoke` | Revoke an online player's temporary grant | `grant` |
+| `/fly actionBar [true\|false]` | Show or set your flight display above the hotbar | `actionBar` |
+| `/fly fallDamage [true\|false]` | Show or set your fall damage | `fallDamage` |
 | `/fly fallDamage default` | Follow the server's fall damage setting | `fallDamage` |
-| `/fly fallDamage global [true\|false]` | Toggle or set the server default | `fallDamageGlobal` |
+| `/fly fallDamage global [true\|false]` | Show or set the server default | `fallDamageGlobal` |
 | `/fly fallDamage global <true\|false> force` | Set the global value and lock it for all players | `fallDamageGlobal`, `fallDamageForce` |
 | `/fly fallDamage global force <true\|false>` | Lock or unlock the current global value | `fallDamageForce` |
-| `/fly noclip [true\|false]` | Toggle or set whether you can fly through blocks | `noclip` |
+| `/fly noclip [true\|false]` | Show or set whether you can fly through blocks | `noclip` |
 | `/fly noclip default` | Follow the server's noclip setting | `noclip` |
-| `/fly noclip global [true\|false]` | Toggle or set the server default for noclip | `noclipGlobal` |
+| `/fly noclip global [true\|false]` | Show or set the server default for noclip | `noclipGlobal` |
 | `/fly noclip global <true\|false> force` | Set the global noclip value and lock it for all players | `noclipGlobal`, `noclipForce` |
 | `/fly noclip global force <true\|false>` | Lock or unlock the current global noclip value | `noclipForce` |
-| `/fly translucentView [true\|false]` | Toggle or set translucent terrain during your flight | `translucentView` |
+| `/fly translucentView [true\|false]` | Show or set translucent terrain during your flight | `translucentView` |
 | `/fly translucentView default` | Follow the server's Translucent View setting | `translucentView` |
-| `/fly translucentView global [true\|false]` | Toggle or set the server default for Translucent View | `translucentViewGlobal` |
+| `/fly translucentView global [true\|false]` | Show or set the server default for Translucent View | `translucentViewGlobal` |
 | `/fly translucentView global <true\|false> force` | Set the global value and lock it for all players | `translucentViewGlobal`, `translucentViewForce` |
 | `/fly translucentView global force <true\|false>` | Lock or unlock the current global Translucent View value | `translucentViewForce` |
-| `/fly instantStop [true\|false]` | Toggle or set instant stop for yourself | `instantStop` |
+| `/fly instantStop [true\|false]` | Show or set instant stop for yourself | `instantStop` |
 | `/fly instantStop default` | Follow the server's instant stop setting | `instantStop` |
-| `/fly instantStop global [true\|false]` | Toggle or set the server default for instant stop | `instantStopGlobal` |
+| `/fly instantStop global [true\|false]` | Show or set the server default for instant stop | `instantStopGlobal` |
 | `/fly instantStop global <true\|false> force` | Set the global instant stop value and lock it for all players | `instantStopGlobal`, `instantStopForce` |
 | `/fly instantStop global force <true\|false>` | Lock or unlock the current global instant stop value | `instantStopForce` |
-| `/fly safeExit [true\|false]` | Toggle or set safe noclip exit for yourself | `safeExit` |
+| `/fly safeExit [true\|false]` | Show or set safe noclip exit for yourself | `safeExit` |
 | `/fly safeExit default` | Follow the server's safe noclip exit setting | `safeExit` |
-| `/fly safeExit global [true\|false]` | Toggle or set the server default for safe noclip exit | `safeExitGlobal` |
+| `/fly safeExit global [true\|false]` | Show or set the server default for safe noclip exit | `safeExitGlobal` |
 | `/fly safeExit global <true\|false> force` | Set the global safe noclip exit value and lock it | `safeExitGlobal`, `safeExitForce` |
 | `/fly safeExit global force <true\|false>` | Lock or unlock the current global safe noclip exit value | `safeExitForce` |
-| `/fly permissions list` | List the current minimum OP levels | `list` |
+| `/fly permissions list [feature]` | Show the minimum OP level for one feature or list all levels | `list` |
 | `/fly permissions set <feature> <level>` | Set a feature's minimum OP level from `0` to `4` | `manage` |
 
 If `/fly` was enabled when you logged out, flight resumes when you reconnect if you have permission and the current dimension allows it. Changing game modes preserves `/fly` and its speed while you have permission. Death preserves your `/fly` toggle and saved speed. After respawning, double-tap Jump to take off again in a dimension that allows flight.
 
 The speed limit applies immediately to online players and also applies when restoring a saved speed. Raising the limit lets players use their saved speed again, up to the new limit. To disable mod flight in the Nether, run `/fly dimension minecraft:the_nether false`. Flight pauses when you enter a disabled dimension and resumes when you return to an allowed one. You can turn off paused flight with `/fly`.
+
+Use `/fly player Alex true` to let Alex take off by double-tapping Jump. Alex needs regular or temporary access to `/fly`, and the current dimension must allow flight. Use `false` to turn off mod flight or run `/fly player Alex` to inspect Alex's settings. Creative and spectator retain their built-in flight.
+
+Use `/fly player Alex grant 10m` to give Alex ten minutes of temporary flight access. Alex can run `/fly` to take off. Durations use `s`, `m`, `h`, or `d`, with a maximum of 30 days. The timer keeps running while the player is offline or the server is stopped. The player receives warnings at around one minute and ten seconds remaining. Add `slowFall` to apply 30 seconds of Slow Falling if the grant ends and the player loses flight while airborne. Grants temporarily meet the `fly` OP requirement. A Fabric permission provider's explicit denial and all other feature and dimension rules still apply.
+
+Use `/fly maxSpeed dimension minecraft:the_nether 2` to cap the Nether at twice vanilla flight speed. The lower of the server and dimension limits applies. Run `/fly maxSpeed dimension minecraft:the_nether` to see the configured and effective limits, or add `default` to restore the server limit. Returning to a dimension with a higher limit restores the saved speed up to that limit. The server and dimension limits use the `maxSpeed` and `dimensionSpeed` permissions respectively.
+
+Save a speed with `/fly speed preset save building 0.5`, then switch to it with `/fly speed preset use building`. Each player can save up to 16 presets. Names can contain 1 to 24 ASCII letters, digits, underscores, or hyphens. Using a preset applies the current speed limit while preserving the saved multiplier.
+
+Enable `/fly actionBar true` to see your flight state, current speed, and any remaining temporary flight time above the hotbar. If a dimension blocks your flight, the display shows the reason. This setting is off by default and works on vanilla clients.
 
 Fall damage is disabled by default while Server Flying grants flight. When enabled, normal fall damage applies after you stop flying even while `/fly` is still enabled.
 
@@ -78,30 +98,30 @@ Instant stop is off by default. While flying with `/fly`, releasing the directio
 
 A global lock overrides personal settings and blocks personal changes for that setting. Unlocking restores previously saved personal overrides. `/fly status` shows whether each setting comes from a personal override, the global default, or a global lock.
 
-Successful `global` commands for fall damage, noclip, Translucent View, instant stop, and safe noclip exit announce the result in chat to all online players. This includes setting the default, locking it, and unlocking it. Each player sees the message in their chosen language. The server console also shows the result, and RCON receives a reply when it runs the command. Personal changes send feedback to the player who made them.
+Changes to global settings for fall damage, noclip, Translucent View, instant stop, and safe noclip exit announce the result in chat to all online players. This includes setting the default, locking it, and unlocking it. Each player sees the message in their chosen language. The server console also shows the result, and RCON receives a reply when it runs the command. Personal changes send feedback to the player who made them.
 
 ## Languages
 
-Server Flying localizes command feedback, status, errors, and global announcements for all 145 language codes in the Minecraft Java Edition 26.4 language menu. The server sends the translated messages to each player, including players on vanilla clients. Some regional variants share translations, and some dialect and novelty translations use approximate wording based on Minecraft terminology.
+Server Flying bundles localized command feedback, status, errors, and global announcements for English (`en_us`), Chinese (`zh_cn`), and Japanese (`ja_jp`). The server sends the translated messages to each player, including players on vanilla clients. Any other client or console language falls back to English.
 
-The permission list, edit confirmations, and permission errors from Server Flying use the recipient's selected language. Feature keys such as `list`, `manage`, and `translucentView` keep their command spelling so you can copy them into `/fly permissions set`.
+The permission list, edit confirmations, and permission errors from Server Flying use the recipient's selected language, including the feature name itself (for example, `translucentView` is shown as "Translucent View" to an English speaker). Use the feature's command key, not its localized name, when running `/fly permissions set`.
 
 | Audience | Set a language | Restore the default |
 | --- | --- | --- |
 | Your messages | `/fly language zh_cn` | `/fly language default` follows your Minecraft language and falls back to English if the code is unsupported. |
 | Console and RCON | `/fly language server ja_jp` | `/fly language server default` restores English. |
 
-Press Tab after `/fly language ` or `/fly language server ` to see the available codes. Running either command without a language shows the current language. Settings take effect immediately and persist across restarts.
+Press Tab after `/fly language ` or `/fly language server ` to see the available codes (`en_us`, `zh_cn`, `ja_jp`). Running either command without a language shows the current language. Settings take effect immediately and persist across restarts.
 
 ## Permissions
 
-Use `/fly permissions list` to see the current minimum OP level for every feature. Level `0` allows ordinary players. Levels `1` through `4` require the corresponding Minecraft OP level or higher. A Fabric permission provider can deny access per player or group. A grant from the provider still requires the configured minimum OP level.
+Use `/fly permissions list` to see current minimum OP levels, or add a feature key such as `noclip` to check one level. Level `0` allows ordinary players. Levels `1` through `4` require the corresponding Minecraft OP level or higher. A Fabric permission provider can deny access per player or group. A grant from the provider still requires the configured minimum OP level.
 
 | Feature keys | Default minimum OP level |
 | --- | --- |
-| `fly`, `speed`, `status`, `language` | 0 |
+| `fly`, `speed`, `status`, `language`, `preset`, `actionBar` | 0 |
 | `fallDamage`, `noclip`, `translucentView`, `instantStop`, `safeExit` | 0 |
-| `maxSpeed`, `dimension`, `serverLanguage`, `list`, `manage` | 2 |
+| `maxSpeed`, `dimension`, `dimensionSpeed`, `player`, `grant`, `serverLanguage`, `list`, `manage` | 2 |
 | `fallDamageGlobal`, `noclipGlobal`, `translucentViewGlobal`, `instantStopGlobal`, `safeExitGlobal` | 2 |
 | `fallDamageForce`, `noclipForce`, `translucentViewForce`, `instantStopForce`, `safeExitForce` | 2 |
 
@@ -113,9 +133,9 @@ Server Flying checks Fabric nodes named `serverflying:<feature>` using the lower
 
 ## Server configuration
 
-Permission levels, speed limits, dimension restrictions, fall damage, noclip, Translucent View, instant stop, safe noclip exit, and language preferences persist in `config/serverflying.properties`.
+Permission levels, speed limits, dimension restrictions, fall damage, noclip, Translucent View, instant stop, safe noclip exit, language preferences, temporary grants, speed presets, and action bar settings persist in `config/serverflying.properties`.
 
-`maxSpeed` defaults to `100`. `disabledDimensions` is a comma-separated list of dimension IDs and defaults to empty. `noclip` sets the global default for flying through blocks, and `forceNoclip` locks that value for all players with noclip permission. Both default to `false`. `safeExit` defaults to `true`, and its global lock `forceSafeExit` defaults to `false`.
+`maxSpeed` defaults to `100`. Optional dimension limits are saved as `dimensionMaxSpeed.<dimension>`. `disabledDimensions` is a comma-separated list of dimension IDs and defaults to empty. `noclip` sets the global default for flying through blocks, and `forceNoclip` locks that value for all players with noclip permission. Both default to `false`. `safeExit` defaults to `true`, and its global lock `forceSafeExit` defaults to `false`.
 
 `translucentView` sets the global default for Translucent View, and `forceTranslucentView` locks that value. Both default to `false`.
 
@@ -144,8 +164,8 @@ To publish notes from a local Markdown file without adding it to the repository,
 
 ```sh
 gh workflow run release-publish.yml --repo NBWSLeee/Server-Flying --ref master \
-  -f source_branch=26.4 -f release_tag=v1.5.1 \
-  -f 'release_title=Server Flying 1.5.1' -F release_notes=@./release-notes.md
+  -f source_branch=26.4 -f release_tag=v1.6.0 \
+  -f 'release_title=Server Flying 1.6.0' -F release_notes=@./release-notes.md
 ```
 
 The file keeps its Markdown line breaks. Use a blank line between paragraphs or a Markdown hard break when two lines within one paragraph should display on separate lines.
