@@ -51,6 +51,7 @@ import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.server.players.NameAndId;
 import net.minecraft.server.rcon.RconConsoleSource;
 import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.level.GameType;
@@ -89,7 +90,7 @@ public class FlyGameTests {
 
         setClientLanguage(player.player(), "zh_cn");
         player.player().level().getServer().getCommands().performPrefixedCommand(
-                player.player().createCommandSourceStack(), "fly 2");
+                player.player().createCommandSourceStack(), "fly speed 2");
         helper.assertValueEqual(systemMessage(player).getString(), "请先用 /fly 开启飞行，再调整速度。",
                 "Command errors must use the player's language");
         helper.succeed();
@@ -134,6 +135,11 @@ public class FlyGameTests {
         systemMessage(operator);
         systemMessage(player);
         try {
+            execute(operator.player().createCommandSourceStack(), "fly translucentView global");
+            helper.assertValueEqual(systemMessages(operator).stream().map(Component::getString).toList(),
+                    List.of("Global Server Flying Translucent View is disabled (players can override it)."),
+                    "The global query must report the existing default to the caller");
+            helper.assertTrue(systemMessages(player).isEmpty(), "Reading a global setting must not broadcast");
             execute(operator.player().createCommandSourceStack(), "fly translucentView global true");
             helper.assertValueEqual(systemMessages(operator).stream().map(Component::getString).toList(),
                     List.of("Global Server Flying Translucent View is enabled (players can override it)."),
@@ -225,7 +231,7 @@ public class FlyGameTests {
         ServerPlayer alice = player(helper, GameType.SURVIVAL);
         ServerPlayer bob = player(helper, GameType.SURVIVAL);
         execute(alice, "fly");
-        rejects(helper, bob.createCommandSourceStack(), "fly 2");
+        rejects(helper, bob.createCommandSourceStack(), "fly speed 2");
         helper.assertValueEqual(bob.getAbilities().getFlyingSpeed(), 0.05f,
                 "Another player's flight must not unlock speed changes");
         helper.succeed();
@@ -255,12 +261,15 @@ public class FlyGameTests {
     public void speedIsBoundedAndRestored(GameTestHelper helper) throws CommandSyntaxException {
         ServerPlayer player = player(helper, GameType.SURVIVAL);
         player.getAbilities().setFlyingSpeed(0.075f);
-        execute(player, "fly");
-        execute(player, "fly 2");
+        execute(player, "fly true");
+        execute(player, "fly true");
+        execute(player, "fly speed 2");
         helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.1f, "Speed 2 means twice vanilla speed");
-        rejects(helper, player.createCommandSourceStack(), "fly 0");
-        rejects(helper, player.createCommandSourceStack(), "fly 101");
-        execute(player, "fly");
+        rejects(helper, player.createCommandSourceStack(), "fly speed 0");
+        rejects(helper, player.createCommandSourceStack(), "fly speed 101");
+        execute(player, "fly false");
+        execute(player, "fly false");
+        helper.assertFalse(player.getAbilities().mayfly, "Repeated false must leave flight disabled");
         helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.075f, "Disabling must restore the previous speed");
         helper.succeed();
     }
@@ -284,7 +293,8 @@ public class FlyGameTests {
             helper.assertFalse(player.getAbilities().mayfly, "Restricting access must revoke active non-operator flight");
             helper.assertFalse(clientHasFlyCommand(player), "Ordinary players must lose the restricted flight command");
             rejects(helper, ordinary, "fly");
-            rejects(helper, ordinary, "fly 2");
+            rejects(helper, ordinary, "fly true");
+            rejects(helper, ordinary, "fly speed 2");
             rejects(helper, ordinary, "fly permissions set fly 0");
             execute(operator, "fly permissions set manage 3");
             rejects(helper, operator, "fly permissions set fly 0");
@@ -358,6 +368,9 @@ public class FlyGameTests {
             helper.assertTrue(systemMessage(operator).getString().contains("manage — Minimum OP level: 1"),
                     "The list must report the updated editing level");
             setClientLanguage(operator.player(), "zh_cn");
+            execute(moderator, "fly permissions list translucentView");
+            helper.assertValueEqual(systemMessage(operator).getString(), "translucentView（最低 OP 等级：2）",
+                    "The single-feature query must only return that feature in the caller's language");
             execute(moderator, "fly permissions set list 1");
             helper.assertTrue(systemMessage(operator).getString().contains("list（最低 OP 等级：1）"),
                     "The editing result must use the player's language and preserve the command key");
@@ -384,7 +397,7 @@ public class FlyGameTests {
     public void gameModeChangesPreserveFlight(GameTestHelper helper) throws CommandSyntaxException {
         ServerPlayer player = player(helper, GameType.SURVIVAL);
         execute(player, "fly");
-        execute(player, "fly 2");
+        execute(player, "fly speed 2");
         for (GameType mode : new GameType[] { GameType.CREATIVE, GameType.SPECTATOR, GameType.ADVENTURE,
                 GameType.SURVIVAL }) {
             player.setGameMode(mode);
@@ -469,6 +482,10 @@ public class FlyGameTests {
         try {
             helper.assertFalse(ServerFlying.isInstantStopActive(player), "Instant stop must be off by default");
             execute(player, "fly instantStop");
+            execute(player, "fly");
+            helper.assertFalse(ServerFlying.isInstantStopActive(player), "A query must keep the setting off");
+            execute(player, "fly");
+            execute(player, "fly instantStop true");
             helper.assertFalse(ServerFlying.isInstantStopActive(player), "Turning on the setting must not grant flight");
             execute(player, "fly");
             execute(other, "fly");
@@ -554,13 +571,13 @@ public class FlyGameTests {
 
         PositionTest fast = positionTest(helper);
         execute(fast.player(), "fly");
-        execute(fast.player(), "fly 50");
+        execute(fast.player(), "fly speed 50");
         moveFrom(helper, fast.player(), fast.channel(), start, target);
         helper.assertValueEqual(fast.player().position(), target, "The server must accept approved high-speed movement");
 
         PositionTest tooFast = positionTest(helper);
         execute(tooFast.player(), "fly");
-        execute(tooFast.player(), "fly 50");
+        execute(tooFast.player(), "fly speed 50");
         moveFrom(helper, tooFast.player(), tooFast.channel(), start, start.add(0, 140, 0));
         helper.assertValueEqual(tooFast.player().position(), start, "High-speed flight must still reject excessive movement");
         helper.succeed();
@@ -689,11 +706,11 @@ public class FlyGameTests {
         CommandSourceStack console = server.createCommandSourceStack();
         try {
             execute(original, "fly");
-            execute(original, "fly 8");
+            execute(original, "fly speed 8");
             rejects(helper, original.createCommandSourceStack(), "fly maxSpeed 3");
             execute(console, "fly maxSpeed 3");
             helper.assertValueEqual(original.getAbilities().getFlyingSpeed(), 0.05f * 3, "Online speed must be capped");
-            rejects(helper, original.createCommandSourceStack(), "fly 4");
+            rejects(helper, original.createCommandSourceStack(), "fly speed 4");
             server.getPlayerList().remove(original);
             ServerPlayer returned = reconnect(helper, original);
             helper.assertValueEqual(returned.getAbilities().getFlyingSpeed(), 0.05f * 3, "Saved speed must be capped on login");
@@ -716,7 +733,7 @@ public class FlyGameTests {
         Vec3 original = player.position();
         try {
             execute(player, "fly");
-            execute(player, "fly 3");
+            execute(player, "fly speed 3");
             rejects(helper, player.createCommandSourceStack(), "fly dimension minecraft:the_nether false");
             execute(console, "fly dimension minecraft:the_nether false");
             player.teleport(new TeleportTransition(nether, new Vec3(0.5, 80, 0.5), Vec3.ZERO, 0, 0,
@@ -735,6 +752,161 @@ public class FlyGameTests {
     }
 
     @GameTest
+    public void operatorsCanManageAnotherPlayersFlight(GameTestHelper helper) throws CommandSyntaxException {
+        PositionTest test = positionTest(helper, "ManagedFly");
+        ServerPlayer player = test.player();
+        CommandSourceStack console = player.level().getServer().createCommandSourceStack();
+        RconConsoleSource rcon = new RconConsoleSource(player.level().getServer());
+        rejects(helper, player.createCommandSourceStack(), "fly player ManagedFly true");
+        execute(console, "fly player ManagedFly true");
+        helper.assertTrue(player.getAbilities().mayfly, "The target must be able to take off");
+        helper.assertFalse(player.getAbilities().flying, "Admin enable should leave a grounded player on the ground");
+        execute(rcon.createCommandSourceStack(), "fly player ManagedFly");
+        helper.assertTrue(rcon.getCommandResponse().contains("ManagedFly: enabled (grounded)"),
+                "Target status must describe the requested player");
+        execute(console, "fly player ManagedFly false");
+        helper.assertFalse(player.getAbilities().mayfly, "Admin disable must remove survival flight");
+
+        player.setGameMode(GameType.CREATIVE);
+        execute(console, "fly player ManagedFly true");
+        execute(console, "fly player ManagedFly false");
+        helper.assertTrue(player.getAbilities().mayfly, "Admin disable must preserve native creative flight");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void temporaryFlightSurvivesReconnectAndExpiresWithSlowFall(GameTestHelper helper)
+            throws CommandSyntaxException, IOException {
+        PositionTest test = positionTest(helper, "TimedFly");
+        ServerPlayer player = test.player();
+        MinecraftServer server = player.level().getServer();
+        CommandSourceStack console = server.createCommandSourceStack();
+        FlyConfig config = ServerFlying.config();
+        try {
+            execute(console, "fly permissions set fly 2");
+            execute(console, "fly permissions set speed 2");
+            helper.assertFalse(clientHasFlyCommand(player), "An ordinary player must need a grant for flight");
+            rejects(helper, console, "fly player TimedFly true");
+            rejects(helper, console, "fly player TimedFly grant 31d");
+            execute(console, "fly player TimedFly grant 10m slowFall");
+            RconConsoleSource rcon = new RconConsoleSource(server);
+            execute(rcon.createCommandSourceStack(), "fly player TimedFly grant");
+            helper.assertTrue(rcon.getCommandResponse().contains("temporary flight left (slow falling: enabled)"),
+                    "Grant status must remain available without submitting a new duration");
+            helper.assertTrue(clientHasFlyCommand(player), "The grant must expose /fly to the target's client");
+            execute(player.createCommandSourceStack(), "fly");
+            rejects(helper, player.createCommandSourceStack(), "fly speed 2");
+            server.getPlayerList().remove(player);
+            ServerPlayer returned = reconnect(helper, player);
+            helper.assertTrue(returned.getAbilities().flying, "An unexpired grant must restore flight after reconnect");
+
+            execute(console, "fly player TimedFly grant revoke");
+            helper.assertFalse(returned.getAbilities().mayfly, "Revoking a grant must stop temporary flight immediately");
+            helper.assertFalse(clientHasFlyCommand(returned), "Revocation must refresh command access");
+            execute(console, "fly player TimedFly grant 1m slowFall");
+            execute(returned.createCommandSourceStack(), "fly");
+            returned.setOnGround(false);
+            config.setFlightGrant(returned.getUUID(), new FlyConfig.FlightGrant(System.currentTimeMillis() - 1, true));
+            ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(server);
+            helper.assertFalse(returned.getAbilities().mayfly, "Expiration must remove temporary flight");
+            helper.assertTrue(returned.hasEffect(MobEffects.SLOW_FALLING), "Airborne expiration must grant optional slow falling");
+            helper.assertFalse(clientHasFlyCommand(returned), "Expiration must refresh command access");
+            helper.assertTrue(config.flightGrant(returned.getUUID()) == null, "Expired grant must be removed");
+
+            execute(console, "fly permissions set fly 0");
+            execute(returned.createCommandSourceStack(), "fly");
+            config.setFlightGrant(returned.getUUID(), new FlyConfig.FlightGrant(System.currentTimeMillis() - 1, true));
+            ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(server);
+            helper.assertTrue(returned.getAbilities().flying, "Expiration must preserve independently permitted flight");
+        } finally {
+            config.setFlightGrant(player.getUUID(), null);
+            execute(console, "fly permissions set fly 0");
+            execute(console, "fly permissions set speed 0");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void speedPresetsApplyAcrossDimensionLimits(GameTestHelper helper) throws CommandSyntaxException, IOException {
+        ServerPlayer player = player(helper, GameType.SURVIVAL);
+        ServerLevel overworld = player.level();
+        MinecraftServer server = overworld.getServer();
+        ServerLevel nether = server.getLevel(Level.NETHER);
+        CommandSourceStack console = server.createCommandSourceStack();
+        Vec3 original = player.position();
+        try {
+            execute(player, "fly speed preset save travel 5");
+            rejects(helper, player.createCommandSourceStack(), "fly speed preset use travel");
+            rejects(helper, player.createCommandSourceStack(), "fly maxSpeed dimension minecraft:the_nether 2");
+            execute(console, "fly permissions set dimensionSpeed 0");
+            rejects(helper, player.createCommandSourceStack(), "fly maxSpeed");
+            rejects(helper, player.createCommandSourceStack(), "fly maxSpeed 2");
+            execute(player.createCommandSourceStack(), "fly maxSpeed dimension minecraft:the_nether 2");
+            execute(console, "fly permissions set dimensionSpeed 2");
+            execute(player, "fly");
+            execute(player, "fly speed preset use travel");
+            helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f * 5, "Apply the saved multiplier");
+            player.teleport(new TeleportTransition(nether, new Vec3(0.5, 80, 0.5), Vec3.ZERO, 0, 0,
+                    TeleportTransition.DO_NOTHING));
+            ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(server);
+            helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f * 2, "Cap the multiplier in the Nether");
+            rejects(helper, player.createCommandSourceStack(), "fly speed 3");
+            execute(player, "fly speed preset use travel");
+            helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f * 2, "Presets must respect dimension limits");
+            execute(console, "fly maxSpeed 1");
+            helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f, "Apply the lower server limit");
+            RconConsoleSource rcon = new RconConsoleSource(server);
+            execute(rcon.createCommandSourceStack(), "fly maxSpeed dimension minecraft:the_nether");
+            helper.assertTrue(rcon.getCommandResponse().contains("2.0x (effective maximum 1.0x)"),
+                    "The dimension query must show the configured cap and the lower effective cap");
+            helper.assertTrue(status(player).contains("server maximum 1.0x")
+                            && status(player).contains("2.0x (effective maximum 1.0x)"),
+                    "Player status must distinguish the server and dimension caps");
+            execute(console, "fly maxSpeed 100");
+            player.teleport(new TeleportTransition(overworld, original, Vec3.ZERO, 0, 0, TeleportTransition.DO_NOTHING));
+            ServerTickEvents.END_SERVER_TICK.invoker().onEndTick(server);
+            helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f * 5, "Restore the saved speed on return");
+            execute(player, "fly speed preset remove travel");
+            rejects(helper, player.createCommandSourceStack(), "fly speed preset use travel");
+        } finally {
+            execute(console, "fly maxSpeed dimension minecraft:the_nether default");
+            execute(console, "fly maxSpeed 100");
+            execute(console, "fly permissions set dimensionSpeed 2");
+            ServerFlying.config().setPreset(player.getUUID(), "travel", null);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void actionBarUsesLocalizedFlightStateAndClearsOnDisable(GameTestHelper helper)
+            throws CommandSyntaxException {
+        PositionTest test = positionTest(helper);
+        ServerPlayer player = test.player();
+        setClientLanguage(player, "zh_cn");
+        execute(player, "fly");
+        execute(player, "fly speed 2");
+        execute(player, "fly actionBar true");
+        helper.assertTrue(overlayMessages(test).stream().anyMatch(text -> text.contains("飞行：正在飞行 · 2.0 倍")),
+                "The vanilla action bar packet must contain the localized state and speed");
+        execute(player, "fly actionBar");
+        helper.assertTrue(overlayMessages(test).isEmpty(), "Querying the action bar must not clear its message");
+        execute(player, "fly actionBar false");
+        helper.assertValueEqual(overlayMessages(test), List.of(""), "Turning off the action bar must clear its message");
+        helper.succeed();
+    }
+
+    private static List<String> overlayMessages(PositionTest test) {
+        test.channel().runPendingTasks();
+        List<String> messages = new ArrayList<>();
+        for (Object packet = test.channel().readOutbound(); packet != null; packet = test.channel().readOutbound()) {
+            if (packet instanceof ClientboundSystemChatPacket chat && chat.overlay()) {
+                messages.add(chat.content().getString());
+            }
+        }
+        return messages;
+    }
+
+    @GameTest
     public void individualPermissionsAndStatus(GameTestHelper helper) throws CommandSyntaxException {
         ServerPlayer player = player(helper, GameType.SURVIVAL);
         CommandSourceStack console = player.level().getServer().createCommandSourceStack();
@@ -749,7 +921,7 @@ public class FlyGameTests {
         });
         try {
             execute(player, "fly");
-            execute(player, "fly 3");
+            execute(player, "fly speed 3");
             execute(player, "fly fallDamage true");
             execute(console, "fly noclip global true force");
             String status = status(player);
@@ -779,7 +951,7 @@ public class FlyGameTests {
             helper.assertTrue(player.getAbilities().flying, "Feature permissions must leave basic flight available");
             helper.assertValueEqual(player.getAbilities().getFlyingSpeed(), 0.05f, "Denied speed must revert to normal");
             helper.assertFalse(ServerFlying.isNoclipActive(player), "A forced setting must respect the noclip permission");
-            rejects(helper, player.createCommandSourceStack(), "fly 2");
+            rejects(helper, player.createCommandSourceStack(), "fly speed 2");
             execute(console, "fly noclip global force false");
             rejects(helper, player.createCommandSourceStack(), "fly noclip true");
 
@@ -831,7 +1003,7 @@ public class FlyGameTests {
         ServerPlayer original = join(helper, new GameProfile(UUID.randomUUID(), "FlyTest"), Optional.empty(), connection);
         original.setGameMode(GameType.SURVIVAL);
         execute(original, "fly");
-        execute(original, "fly 3");
+        execute(original, "fly speed 3");
         helper.assertTrue(original.getAbilities().flying, "The player must be flying before death");
         original.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
         original.kill(original.level());
@@ -874,7 +1046,7 @@ public class FlyGameTests {
     public void respawnKeepsGroundedAndDisabledFlightStates(GameTestHelper helper) throws CommandSyntaxException {
         ServerPlayer original = player(helper, GameType.SURVIVAL);
         execute(original, "fly");
-        execute(original, "fly 2");
+        execute(original, "fly speed 2");
         original.connection.handlePlayerAbilities(new ServerboundPlayerAbilitiesPacket(new Abilities()));
         original.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
         original.kill(original.level());
@@ -904,7 +1076,7 @@ public class FlyGameTests {
     public void reconnectRestoresSavedFlight(GameTestHelper helper) throws CommandSyntaxException {
         ServerPlayer original = player(helper, GameType.SURVIVAL);
         execute(original, "fly");
-        execute(original, "fly 2");
+        execute(original, "fly speed 2");
         original.setGameMode(GameType.ADVENTURE);
         MinecraftServer server = helper.getLevel().getServer();
         TagValueOutput autosave = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, server.registryAccess());
@@ -950,7 +1122,7 @@ public class FlyGameTests {
     public void consoleFlightReportsAnError(GameTestHelper helper) {
         CommandSourceStack console = helper.getLevel().getServer().createCommandSourceStack();
         rejects(helper, console, "fly");
-        rejects(helper, console, "fly 2");
+        rejects(helper, console, "fly speed 2");
         helper.succeed();
     }
 
@@ -970,9 +1142,9 @@ public class FlyGameTests {
         rejects(helper, ordinary, "fly fallDamage global true force");
         try {
             helper.assertFalse(landingDamages(helper, player), "Mod flight should grant immunity by default");
-            execute(ordinary, "fly fallDamage");
+            execute(ordinary, "fly fallDamage true");
             execute(console, "fly fallDamage global false force");
-            rejects(helper, ordinary, "fly fallDamage");
+            execute(ordinary, "fly fallDamage");
             rejects(helper, ordinary, "fly fallDamage true");
             rejects(helper, ordinary, "fly fallDamage default");
             helper.assertFalse(landingDamages(helper, player), "The forced value must override personal damage");
@@ -1150,9 +1322,13 @@ public class FlyGameTests {
     }
 
     private static PositionTest positionTest(GameTestHelper helper) {
+        return positionTest(helper, "FlyTest");
+    }
+
+    private static PositionTest positionTest(GameTestHelper helper, String name) {
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
         EmbeddedChannel channel = new EmbeddedChannel(connection);
-        ServerPlayer player = join(helper, new GameProfile(UUID.randomUUID(), "FlyTest"), Optional.empty(), connection);
+        ServerPlayer player = join(helper, new GameProfile(UUID.randomUUID(), name), Optional.empty(), connection);
         player.setGameMode(GameType.SURVIVAL);
         return new PositionTest(player, channel);
     }

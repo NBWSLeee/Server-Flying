@@ -9,8 +9,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
 import net.fabricmc.fabric.api.permission.v1.PermissionNode;
@@ -19,6 +21,11 @@ import net.minecraft.resources.Identifier;
 final class FlyConfig {
     static final float MIN_SPEED = 0.1f;
     static final float DEFAULT_MAX_SPEED = 100.0f;
+    static final int MAX_PRESETS = 16;
+    private static final String DIMENSION_SPEED_PREFIX = "dimensionMaxSpeed.";
+    private static final String GRANT_PREFIX = "flightGrant.";
+    private static final String PRESET_PREFIX = "speedPreset.";
+    private static final String ACTION_BAR_PREFIX = "actionBar.";
     private static final String MAX_SPEED = "maxSpeed";
     private static final String DISABLED_DIMENSIONS = "disabledDimensions";
     private static final String SERVER_LANGUAGE = "language.server";
@@ -41,7 +48,7 @@ final class FlyConfig {
             properties.remove("bypassMovementChecks");
             for (String key : properties.stringPropertyNames()) {
                 if (key.equals(FALL_DAMAGE)
-                        || key.equals(FORCE_FALL_DAMAGE) || key.startsWith(PLAYER_FALL_DAMAGE)
+                        || key.startsWith(ACTION_BAR_PREFIX) || key.equals(FORCE_FALL_DAMAGE) || key.startsWith(PLAYER_FALL_DAMAGE)
                         || Arrays.stream(FlightOption.values()).anyMatch(option -> option.matches(key))) {
                     String value = properties.getProperty(key).trim();
                     if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) {
@@ -60,9 +67,15 @@ final class FlyConfig {
                     properties.setProperty(permission.configKey, Integer.toString(level));
                 }
             }
-            maxSpeed = Float.parseFloat(properties.getProperty(MAX_SPEED, Float.toString(DEFAULT_MAX_SPEED)).trim());
-            if (!(maxSpeed >= MIN_SPEED && maxSpeed <= DEFAULT_MAX_SPEED)) {
-                throw new IllegalArgumentException("maxSpeed must be between 0.1 and 100");
+            maxSpeed = parseSpeed(MAX_SPEED, properties.getProperty(MAX_SPEED, Float.toString(DEFAULT_MAX_SPEED)).trim());
+            for (String key : properties.stringPropertyNames()) {
+                String value = properties.getProperty(key).trim();
+                if (key.startsWith(DIMENSION_SPEED_PREFIX) || key.startsWith(PRESET_PREFIX)) {
+                    properties.setProperty(key, Float.toString(parseSpeed(key, value)));
+                } else if (key.startsWith(GRANT_PREFIX)) {
+                    FlightGrant grant = FlightGrant.parse(value);
+                    properties.setProperty(key, grant.encode());
+                }
             }
             Set<String> dimensions = new TreeSet<>();
             for (String entry : properties.getProperty(DISABLED_DIMENSIONS, "").split(",")) {
@@ -123,6 +136,73 @@ final class FlyConfig {
     void setMaxSpeed(float value) throws IOException {
         save(MAX_SPEED, Float.toString(value));
         maxSpeed = value;
+    }
+
+    Float dimensionMaxSpeed(Identifier dimension) {
+        String value = properties.getProperty(DIMENSION_SPEED_PREFIX + dimension);
+        return value == null ? null : Float.valueOf(value);
+    }
+
+    float effectiveMaxSpeed(Identifier dimension) {
+        Float limit = dimensionMaxSpeed(dimension);
+        return limit == null ? maxSpeed : Math.min(maxSpeed, limit);
+    }
+
+    void setDimensionMaxSpeed(Identifier dimension, Float value) throws IOException {
+        save(DIMENSION_SPEED_PREFIX + dimension, value == null ? null : value.toString());
+    }
+
+    FlightGrant flightGrant(UUID player) {
+        String value = properties.getProperty(GRANT_PREFIX + player);
+        return value == null ? null : FlightGrant.parse(value);
+    }
+
+    void setFlightGrant(UUID player, FlightGrant grant) throws IOException {
+        save(GRANT_PREFIX + player, grant == null ? null : grant.encode());
+    }
+
+    void removeExpiredGrant(UUID player) throws IOException {
+        try {
+            setFlightGrant(player, null);
+        } finally {
+            // An expired grant must stop affecting this session even if the disk is temporarily unavailable.
+            properties.remove(GRANT_PREFIX + player);
+        }
+    }
+
+    private static String presetPrefix(UUID player) {
+        return PRESET_PREFIX + player + ".";
+    }
+
+    Map<String, Float> presets(UUID player) {
+        String prefix = presetPrefix(player);
+        Map<String, Float> presets = new TreeMap<>();
+        for (String key : properties.stringPropertyNames()) {
+            if (key.startsWith(prefix)) {
+                presets.put(key.substring(prefix.length()), Float.valueOf(properties.getProperty(key)));
+            }
+        }
+        return presets;
+    }
+
+    void setPreset(UUID player, String name, Float speed) throws IOException {
+        save(presetPrefix(player) + name, speed == null ? null : speed.toString());
+    }
+
+    boolean actionBar(UUID player) {
+        return Boolean.parseBoolean(properties.getProperty(ACTION_BAR_PREFIX + player));
+    }
+
+    void setActionBar(UUID player, boolean enabled) throws IOException {
+        save(ACTION_BAR_PREFIX + player, enabled ? "true" : null);
+    }
+
+    private static float parseSpeed(String key, String value) {
+        float speed = Float.parseFloat(value);
+        if (!(speed >= MIN_SPEED && speed <= DEFAULT_MAX_SPEED)) {
+            throw new IllegalArgumentException(key + " must be between 0.1 and 100");
+        }
+        return speed;
     }
 
     boolean allowsDimension(Identifier dimension) {
@@ -239,6 +319,28 @@ final class FlyConfig {
         }
     }
 
+    record FlightGrant(long expiresAt, boolean slowFall) {
+        private static FlightGrant parse(String value) {
+            String[] parts = value.split(",", -1);
+            if (parts.length != 2 || (!parts[1].equals("true") && !parts[1].equals("false"))) {
+                throw new IllegalArgumentException("Expected a flight grant expiry and a slow falling flag");
+            }
+            return new FlightGrant(Long.parseLong(parts[0]), Boolean.parseBoolean(parts[1]));
+        }
+
+        private String encode() {
+            return expiresAt + "," + slowFall;
+        }
+
+        boolean active(long now) {
+            return now < expiresAt;
+        }
+
+        long secondsLeft(long now) {
+            return Math.ceilDiv(expiresAt - now, 1000L);
+        }
+    }
+
     enum FlightPermission {
         FLY("fly", 0),
         SPEED("speed", 0),
@@ -249,8 +351,13 @@ final class FlyConfig {
         TRANSLUCENT_VIEW("translucentView", 0),
         INSTANT_STOP("instantStop", 0),
         SAFE_EXIT("safeExit", 0),
+        PRESET("preset", 0),
+        ACTION_BAR("actionBar", 0),
         MAX_SPEED("maxSpeed", 2),
         DIMENSION("dimension", 2),
+        DIMENSION_SPEED("dimensionSpeed", 2),
+        PLAYER("player", 2),
+        GRANT("grant", 2),
         SERVER_LANGUAGE("serverLanguage", 2),
         FALL_DAMAGE_GLOBAL("fallDamageGlobal", 2),
         FALL_DAMAGE_FORCE("fallDamageForce", 2),

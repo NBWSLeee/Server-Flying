@@ -5,39 +5,54 @@ import static top.yukinosuki.serverflying.Messages.message;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.serialization.Codec;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
+import net.fabricmc.fabric.api.permission.v1.PermissionContext;
 import net.fabricmc.fabric.api.permission.v1.PermissionContextOwner;
 import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.BooleanArgument;
 import net.minecraft.commands.arguments.DimensionArgument;
+import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.commands.arguments.FloatArgument;
 import net.minecraft.commands.arguments.IntegerArgument;
+import net.minecraft.commands.arguments.StringArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.level.GameType;
+import top.yukinosuki.serverflying.FlyConfig.FlightGrant;
 import top.yukinosuki.serverflying.FlyConfig.FlightOption;
 import top.yukinosuki.serverflying.FlyConfig.FlightPermission;
 import top.yukinosuki.serverflying.mixin.CommandSourceStackAccessor;
 
 public final class Fly {
+    private static final Pattern GRANT_DURATION = Pattern.compile("([1-9][0-9]{0,6})([smhd])");
+    private static final Pattern PRESET_NAME = Pattern.compile("[a-zA-Z0-9_-]{1,24}");
+    private static final long MAX_GRANT_SECONDS = 30 * 24 * 60 * 60;
+    private static final int SLOW_FALL_TICKS = 30 * 20;
     private static final float VANILLA_SPEED = 0.05f;
     private static final List<FlightPermission> INDEPENDENT_PERMISSIONS = Arrays.stream(FlightPermission.values())
             .filter(permission -> permission.defaultLevel > 0).toList();
@@ -45,6 +60,8 @@ public final class Fly {
             Identifier.fromNamespaceAndPath("serverflying", "flight"), Codec.FLOAT.fieldOf("speed").codec());
     private final Map<UUID, FlightState> players = new HashMap<>();
     private final FlyConfig config;
+    private final Map<UUID, Integer> grantWarnings = new HashMap<>();
+    private final Set<UUID> actionBarVisible = new HashSet<>();
 
     Fly(FlyConfig config) {
         this.config = config;
@@ -54,24 +71,17 @@ public final class Fly {
         dispatcher.register(Commands.literal("fly")
                 .requires(PermissionPredicates.custom(context -> canUse(context)
                         || INDEPENDENT_PERMISSIONS.stream().anyMatch(permission -> canUseFeature(context, permission)), true))
-                .executes(context -> toggleFly(context.getSource()))
-                .then(Commands.argument("speed", FloatArgument.floatArg(FlyConfig.MIN_SPEED, FlyConfig.DEFAULT_MAX_SPEED))
-                        .requires(PermissionPredicates.custom(context -> canUsePersonal(context, FlightPermission.SPEED), true))
-                        .executes(context -> setFlySpeed(context.getSource(),
-                                FloatArgument.getFloat(context, "speed"))))
+                .executes(context -> setOwnFlight(context.getSource(), null))
+                .then(Commands.argument("enabled", BooleanArgument.bool())
+                        .requires(PermissionPredicates.custom(this::canUse, true))
+                        .executes(context -> setOwnFlight(context.getSource(),
+                                BooleanArgument.getBool(context, "enabled"))))
+                .then(speedCommand())
                 .then(Commands.literal("status")
                         .requires(PermissionPredicates.custom(context -> canUsePersonal(context, FlightPermission.STATUS), true))
                         .executes(context -> showStatus(context.getSource())))
                 .then(languageCommand())
-                .then(Commands.literal("maxSpeed").requires(requirePermission(FlightPermission.MAX_SPEED))
-                        .executes(context -> {
-                            context.getSource().sendSuccess(() -> message("speed.maximum", config.maxSpeed()), false);
-                            return 1;
-                        })
-                        .then(Commands.argument("multiplier",
-                                FloatArgument.floatArg(FlyConfig.MIN_SPEED, FlyConfig.DEFAULT_MAX_SPEED))
-                                .executes(context -> setMaxSpeed(context.getSource(),
-                                        FloatArgument.getFloat(context, "multiplier")))))
+                .then(maxSpeedCommand())
                 .then(Commands.literal("dimension").requires(requirePermission(FlightPermission.DIMENSION))
                         .then(Commands.argument("dimension", DimensionArgument.dimension())
                                 .executes(context -> showDimension(context.getSource(),
@@ -80,12 +90,353 @@ public final class Fly {
                                         .executes(context -> setDimensionAllowed(context.getSource(),
                                                 DimensionArgument.getDimension(context, "dimension"),
                                                 BooleanArgument.getBool(context, "allowed"))))))
+                .then(playerCommand())
+                .then(Commands.literal("actionBar")
+                        .requires(PermissionPredicates.custom(context -> canUsePersonal(context, FlightPermission.ACTION_BAR), true))
+                        .executes(context -> showActionBar(context.getSource()))
+                        .then(Commands.argument("enabled", BooleanArgument.bool())
+                                .executes(context -> setActionBar(context.getSource(), BooleanArgument.getBool(context, "enabled")))))
                 .then(fallDamageCommand())
                 .then(flightOptionCommand(FlightOption.NOCLIP))
                 .then(flightOptionCommand(FlightOption.TRANSLUCENT_VIEW))
                 .then(flightOptionCommand(FlightOption.INSTANT_STOP))
                 .then(flightOptionCommand(FlightOption.SAFE_EXIT))
                 .then(permissionCommand()));
+    }
+
+    private LiteralArgumentBuilder<CommandSourceStack> speedCommand() {
+        return Commands.literal("speed")
+                .requires(PermissionPredicates.custom(context -> canUsePersonal(context, FlightPermission.SPEED), true))
+                .executes(context -> {
+                    CommandSourceStack source = context.getSource();
+                    ServerPlayer player = source.getPlayerOrException();
+                    source.sendSuccess(() -> speedStatus(player), false);
+                    return 1;
+                })
+                .then(Commands.argument("multiplier", FloatArgument.floatArg(FlyConfig.MIN_SPEED, FlyConfig.DEFAULT_MAX_SPEED))
+                        .executes(context -> setFlySpeed(context.getSource(), FloatArgument.getFloat(context, "multiplier"))))
+                .then(presetCommand());
+    }
+
+    private LiteralArgumentBuilder<CommandSourceStack> maxSpeedCommand() {
+        return Commands.literal("maxSpeed")
+                .requires(PermissionPredicates.custom(context -> canUseFeature(context, FlightPermission.MAX_SPEED)
+                        || canUseFeature(context, FlightPermission.DIMENSION_SPEED), true))
+                .executes(context -> {
+                    CommandSourceStack source = context.getSource();
+                    requireFeature(source, FlightPermission.MAX_SPEED);
+                    source.sendSuccess(() -> message("speed.maximum", config.maxSpeed()), false);
+                    return 1;
+                })
+                .then(Commands.literal("default").requires(requirePermission(FlightPermission.MAX_SPEED))
+                        .executes(context -> setMaxSpeed(context.getSource(), FlyConfig.DEFAULT_MAX_SPEED)))
+                .then(Commands.argument("limit", FloatArgument.floatArg(FlyConfig.MIN_SPEED, FlyConfig.DEFAULT_MAX_SPEED))
+                        .requires(requirePermission(FlightPermission.MAX_SPEED))
+                        .executes(context -> setMaxSpeed(context.getSource(), FloatArgument.getFloat(context, "limit"))))
+                .then(Commands.literal("dimension").requires(requirePermission(FlightPermission.DIMENSION_SPEED))
+                        .then(Commands.argument("dimension", DimensionArgument.dimension())
+                                .executes(context -> dimensionSpeed(context, null, false))
+                                .then(Commands.literal("default").executes(context -> dimensionSpeed(context, null, true)))
+                                .then(Commands.argument("limit", FloatArgument.floatArg(FlyConfig.MIN_SPEED, FlyConfig.DEFAULT_MAX_SPEED))
+                                        .executes(context -> dimensionSpeed(context, FloatArgument.getFloat(context, "limit"), true)))));
+    }
+
+    private int dimensionSpeed(CommandContext<CommandSourceStack> context, Float limit, boolean change)
+            throws CommandSyntaxException {
+        CommandSourceStack source = context.getSource();
+        Identifier dimension = DimensionArgument.getDimension(context, "dimension").dimension().identifier();
+        if (change) {
+            saveSetting(() -> config.setDimensionMaxSpeed(dimension, limit));
+            tick(source.getServer());
+        }
+        source.sendSuccess(() -> dimensionSpeedMessage(dimension), change);
+        return 1;
+    }
+
+    private Component dimensionSpeedMessage(Identifier dimension) {
+        Float configured = config.dimensionMaxSpeed(dimension);
+        return configured == null
+                ? message("dimension.speed_default", dimension.toString(), config.maxSpeed())
+                : message("dimension.speed", dimension.toString(), configured, config.effectiveMaxSpeed(dimension));
+    }
+
+    private LiteralArgumentBuilder<CommandSourceStack> playerCommand() {
+        var manage = requirePermission(FlightPermission.PLAYER);
+        return Commands.literal("player")
+                .requires(PermissionPredicates.custom(context -> canUseFeature(context, FlightPermission.PLAYER)
+                        || canUseFeature(context, FlightPermission.GRANT), true))
+                .then(Commands.argument("player", EntityArgument.player())
+                        .executes(context -> {
+                            CommandSourceStack source = context.getSource();
+                            requireFeature(source, FlightPermission.PLAYER);
+                            ServerPlayer target = EntityArgument.getPlayer(context, "player");
+                            source.sendSuccess(() -> status(target, true), false);
+                            return 1;
+                        })
+                        .then(Commands.argument("enabled", BooleanArgument.bool()).requires(manage)
+                                .executes(context -> setTargetFlight(context,
+                                        BooleanArgument.getBool(context, "enabled"))))
+                        .then(grantCommand()));
+    }
+
+    private int setTargetFlight(CommandContext<CommandSourceStack> context, boolean enabled)
+            throws CommandSyntaxException {
+        CommandSourceStack source = context.getSource();
+        ServerPlayer target = EntityArgument.getPlayer(context, "player");
+        boolean previous = target.hasAttached(SAVED_FLIGHT_SPEED);
+        if (enabled) {
+            if (!canUse(target)) {
+                throw error("player_denied", target.getDisplayName());
+            }
+            startFlight(target, false);
+        } else {
+            disable(target);
+        }
+        if (target != source.getPlayer() && previous != enabled && !source.isSilent()) {
+            target.sendSystemMessage(message(enabled ? "flight.enabled" : "flight.disabled"));
+        }
+        source.sendSuccess(() -> message("player.changed", target.getDisplayName(), enabledText(enabled)), false);
+        return 1;
+    }
+
+    private LiteralArgumentBuilder<CommandSourceStack> grantCommand() {
+        return Commands.literal("grant").requires(requirePermission(FlightPermission.GRANT))
+                .executes(this::showGrant)
+                .then(Commands.literal("revoke").executes(this::revokeGrant))
+                .then(Commands.argument("duration", StringArgument.word())
+                        .executes(context -> grantFlight(context, false))
+                        .then(Commands.literal("slowFall").executes(context -> grantFlight(context, true))));
+    }
+
+    private int grantFlight(CommandContext<CommandSourceStack> context, boolean slowFall) throws CommandSyntaxException {
+        ServerPlayer target = EntityArgument.getPlayer(context, "player");
+        if (!target.checkPermission(FlightPermission.FLY.node, Boolean.TRUE)) {
+            throw error("player_denied", target.getDisplayName());
+        }
+        long seconds = parseDuration(StringArgument.getString(context, "duration"));
+        FlightGrant grant = new FlightGrant(System.currentTimeMillis() + seconds * 1000, slowFall);
+        saveSetting(() -> config.setFlightGrant(target.getUUID(), grant));
+        grantWarnings.remove(target.getUUID());
+        refreshCommands(target);
+        CommandSourceStack source = context.getSource();
+        if (source.getPlayer() != target && !source.isSilent()) {
+            target.sendSystemMessage(message("grant.received", seconds));
+        }
+        source.sendSuccess(() -> message("grant.changed", target.getDisplayName(), seconds), false);
+        return 1;
+    }
+
+    private static long parseDuration(String duration) throws CommandSyntaxException {
+        var match = GRANT_DURATION.matcher(duration);
+        if (!match.matches()) {
+            throw error("grant_duration");
+        }
+        long seconds = Long.parseLong(match.group(1)) * switch (match.group(2)) {
+            case "m" -> 60;
+            case "h" -> 3600;
+            case "d" -> 86400;
+            default -> 1;
+        };
+        if (seconds > MAX_GRANT_SECONDS) {
+            throw error("grant_duration");
+        }
+        return seconds;
+    }
+
+    private int showGrant(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        ServerPlayer target = EntityArgument.getPlayer(context, "player");
+        long now = System.currentTimeMillis();
+        FlightGrant grant = activeGrant(target.getUUID(), now);
+        context.getSource().sendSuccess(() -> grant == null ? message("grant.none", target.getDisplayName())
+                : message("grant.status", target.getDisplayName(), grant.secondsLeft(now), enabledText(grant.slowFall())), false);
+        return 1;
+    }
+
+    private int revokeGrant(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        ServerPlayer target = EntityArgument.getPlayer(context, "player");
+        FlightGrant grant = config.flightGrant(target.getUUID());
+        if (grant == null) {
+            return showGrant(context);
+        }
+        saveSetting(() -> config.setFlightGrant(target.getUUID(), null));
+        endGrant(target, grant, false);
+        context.getSource().sendSuccess(() -> message("grant.revoked_target", target.getDisplayName()), false);
+        return 1;
+    }
+
+    private FlightGrant activeGrant(UUID id, long now) {
+        FlightGrant grant = config.flightGrant(id);
+        return grant != null && grant.active(now) ? grant : null;
+    }
+
+    private void updateGrant(ServerPlayer player, long now) {
+        UUID id = player.getUUID();
+        FlightGrant grant = config.flightGrant(id);
+        if (grant == null) {
+            return;
+        }
+        if (!grant.active(now)) {
+            try {
+                config.removeExpiredGrant(id);
+            } catch (IOException exception) {
+                ServerFlying.LOGGER.error("Could not remove the expired flight grant for {}", id, exception);
+            }
+            endGrant(player, grant, true);
+        } else {
+            long seconds = grant.secondsLeft(now);
+            int threshold = seconds <= 10 ? 10 : seconds <= 60 ? 60 : 0;
+            if (threshold != 0 && threshold != grantWarnings.getOrDefault(id, 0)) {
+                grantWarnings.put(id, threshold);
+                player.sendSystemMessage(message("grant.warning", seconds));
+            }
+        }
+    }
+
+    private void endGrant(ServerPlayer player, FlightGrant grant, boolean expired) {
+        grantWarnings.remove(player.getUUID());
+        if (!canUseFeature(player, FlightPermission.FLY) && player.hasAttached(SAVED_FLIGHT_SPEED)) {
+            if (!players.containsKey(player.getUUID())) {
+                moveToSafetyIfEnabled(player);
+            }
+            disable(player);
+            if (grant.slowFall() && !player.getAbilities().mayfly && !player.onGround()) {
+                player.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, SLOW_FALL_TICKS));
+            }
+        }
+        refreshCommands(player);
+        player.sendSystemMessage(message(expired ? "grant.expired" : "grant.revoked"));
+    }
+
+    private static void refreshCommands(ServerPlayer player) {
+        player.level().getServer().getCommands().sendCommands(player);
+    }
+
+    private LiteralArgumentBuilder<CommandSourceStack> presetCommand() {
+        return Commands.literal("preset").requires(requirePermission(FlightPermission.PRESET))
+                .then(Commands.literal("list").executes(this::listPresets))
+                .then(Commands.literal("save").then(Commands.argument("name", StringArgument.word())
+                        .then(Commands.argument("speed", FloatArgument.floatArg(FlyConfig.MIN_SPEED, FlyConfig.DEFAULT_MAX_SPEED))
+                                .executes(this::savePreset))))
+                .then(Commands.literal("use").then(Commands.argument("name", StringArgument.word())
+                        .executes(context -> changePreset(context, false))))
+                .then(Commands.literal("remove").then(Commands.argument("name", StringArgument.word())
+                        .executes(context -> changePreset(context, true))));
+    }
+
+    private void requirePresetAccess(CommandSourceStack source) throws CommandSyntaxException {
+        requireAccess(source, FlightPermission.PRESET);
+        requireFeature(source, FlightPermission.SPEED);
+    }
+
+    private int listPresets(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        CommandSourceStack source = context.getSource();
+        requirePresetAccess(source);
+        Map<String, Float> presets = config.presets(source.getPlayerOrException().getUUID());
+        source.sendSuccess(() -> {
+            if (presets.isEmpty()) {
+                return message("preset.empty");
+            }
+            MutableComponent result = Component.empty();
+            presets.forEach((name, speed) -> {
+                if (!result.getSiblings().isEmpty()) {
+                    result.append("\n");
+                }
+                result.append(message("preset.entry", name, speed));
+            });
+            return result;
+        }, false);
+        return 1;
+    }
+
+    private int savePreset(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        CommandSourceStack source = context.getSource();
+        requirePresetAccess(source);
+        UUID id = source.getPlayerOrException().getUUID();
+        String name = StringArgument.getString(context, "name");
+        if (!PRESET_NAME.matcher(name).matches()) {
+            throw error("preset_name");
+        }
+        Map<String, Float> presets = config.presets(id);
+        if (presets.size() >= FlyConfig.MAX_PRESETS && !presets.containsKey(name)) {
+            throw error("preset_limit", FlyConfig.MAX_PRESETS);
+        }
+        float speed = FloatArgument.getFloat(context, "speed");
+        saveSetting(() -> config.setPreset(id, name, speed));
+        source.sendSuccess(() -> message("preset.saved", name, speed), false);
+        return 1;
+    }
+
+    private int changePreset(CommandContext<CommandSourceStack> context, boolean remove) throws CommandSyntaxException {
+        CommandSourceStack source = context.getSource();
+        requirePresetAccess(source);
+        ServerPlayer player = source.getPlayerOrException();
+        UUID id = player.getUUID();
+        String name = StringArgument.getString(context, "name");
+        Float speed = config.presets(id).get(name);
+        if (speed == null) {
+            throw error("preset_missing", name);
+        }
+        if (remove) {
+            saveSetting(() -> config.setPreset(id, name, null));
+            source.sendSuccess(() -> message("preset.removed", name), false);
+        } else {
+            if (!allowsDimension(player)) {
+                throw error("dimension_denied");
+            }
+            if (!players.containsKey(id)) {
+                throw error("enable_flight");
+            }
+            applySpeed(player, speed);
+            source.sendSuccess(() -> message("preset.applied", name, speedMultiplier(player.getAbilities().getFlyingSpeed())), false);
+        }
+        return 1;
+    }
+
+    private int showActionBar(CommandSourceStack source) throws CommandSyntaxException {
+        ServerPlayer player = source.getPlayerOrException();
+        source.sendSuccess(() -> message("action_bar.setting", enabledText(config.actionBar(player.getUUID()))), false);
+        return 1;
+    }
+
+    private int setActionBar(CommandSourceStack source, boolean enabled) throws CommandSyntaxException {
+        requireAccess(source, FlightPermission.ACTION_BAR);
+        ServerPlayer player = source.getPlayerOrException();
+        saveSetting(() -> config.setActionBar(player.getUUID(), enabled));
+        updateActionBar(player, System.currentTimeMillis());
+        return showActionBar(source);
+    }
+
+    private void updateActionBar(ServerPlayer player, long now) {
+        UUID id = player.getUUID();
+        FlightGrant grant = activeGrant(id, now);
+        if (config.actionBar(id) && canUsePersonal(player, FlightPermission.ACTION_BAR)
+                && (player.hasAttached(SAVED_FLIGHT_SPEED) || grant != null)) {
+            Component state = message(player.hasAttached(SAVED_FLIGHT_SPEED) && !allowsDimension(player)
+                    ? "action_bar.dimension_paused" : "state." + flightState(player));
+            MutableComponent text = Component.empty().append(message("action_bar.status", state,
+                    speedMultiplier(player.getAbilities().getFlyingSpeed())));
+            if (grant != null) {
+                text.append(message("action_bar.remaining", grant.secondsLeft(now)));
+            }
+            player.sendOverlayMessage(text);
+            actionBarVisible.add(id);
+        } else if (actionBarVisible.remove(id)) {
+            player.sendOverlayMessage(Component.empty());
+        }
+    }
+
+    private static void saveSetting(ConfigChange change) throws CommandSyntaxException {
+        try {
+            change.save();
+        } catch (IOException exception) {
+            ServerFlying.LOGGER.error("Could not save a Server Flying setting", exception);
+            throw error("save_failed");
+        }
+    }
+
+    @FunctionalInterface
+    private interface ConfigChange {
+        void save() throws IOException;
     }
 
     private LiteralArgumentBuilder<CommandSourceStack> languageCommand() {
@@ -139,8 +490,14 @@ public final class Fly {
     }
 
     private LiteralArgumentBuilder<CommandSourceStack> permissionCommand() {
+        var list = Commands.literal("list").requires(requirePermission(FlightPermission.LIST))
+                .executes(context -> listPermissions(context.getSource()));
         var set = Commands.literal("set").requires(requirePermission(FlightPermission.MANAGE));
         for (FlightPermission permission : FlightPermission.values()) {
+            list.then(Commands.literal(permission.key).executes(context -> {
+                context.getSource().sendSuccess(() -> permissionLevelText(permission.key, config.permissionLevel(permission)), false);
+                return 1;
+            }));
             set.then(Commands.literal(permission.key)
                     .then(Commands.argument("level", IntegerArgument.integer(0, 4))
                             .executes(context -> setPermissionLevel(context.getSource(), permission,
@@ -149,8 +506,7 @@ public final class Fly {
         return Commands.literal("permissions")
                 .requires(PermissionPredicates.custom(context -> canUseFeature(context, FlightPermission.MANAGE)
                         || canUseFeature(context, FlightPermission.LIST), true))
-                .then(Commands.literal("list").requires(requirePermission(FlightPermission.LIST))
-                        .executes(context -> listPermissions(context.getSource())))
+                .then(list)
                 .then(set);
     }
 
@@ -174,13 +530,13 @@ public final class Fly {
 
     private LiteralArgumentBuilder<CommandSourceStack> fallDamageCommand() {
         return settingCommand("fallDamage", FlightPermission.FALL_DAMAGE, FlightPermission.FALL_DAMAGE_GLOBAL,
-                FlightPermission.FALL_DAMAGE_FORCE, "option.fall_damage", config::fallDamage,
+                FlightPermission.FALL_DAMAGE_FORCE, "option.fall_damage", config::fallDamage, config::fallDamageSource,
                 config::globalFallDamage, config::forceFallDamage, this::setPlayerFallDamage, this::setGlobalFallDamage);
     }
 
     private LiteralArgumentBuilder<CommandSourceStack> flightOptionCommand(FlightOption option) {
         return settingCommand(option.key, option.permission, option.globalPermission, option.forcePermission,
-                "option." + option.key, player -> config.playerValue(option, player),
+                "option." + option.key, player -> config.playerValue(option, player), player -> config.source(option, player),
                 () -> config.globalValue(option), () -> config.isForced(option),
                 (source, enabled) -> setFlightOption(source, option, enabled),
                 (source, enabled, forced) -> setGlobalFlightOption(source, option, enabled, forced));
@@ -188,7 +544,7 @@ public final class Fly {
 
     private LiteralArgumentBuilder<CommandSourceStack> settingCommand(String key, FlightPermission personalPermission,
             FlightPermission globalPermission, FlightPermission forcePermission, String optionKey,
-            Predicate<UUID> playerValue, BooleanSupplier globalValue,
+            Predicate<UUID> playerValue, Function<UUID, String> playerSettingSource, BooleanSupplier globalValue,
             BooleanSupplier forced, PersonalSetting setPersonal, GlobalSetting setGlobal) {
         return Commands.literal(key)
                 .requires(PermissionPredicates.custom(context -> canUsePersonal(context, personalPermission)
@@ -196,7 +552,10 @@ public final class Fly {
                 .executes(context -> {
                     CommandSourceStack source = context.getSource();
                     requireAccess(source, personalPermission);
-                    return setPersonal.apply(source, !playerValue.test(source.getPlayerOrException().getUUID()));
+                    UUID player = source.getPlayerOrException().getUUID();
+                    source.sendSuccess(() -> message("setting.current", message(optionKey),
+                            enabledText(playerValue.test(player)), message(playerSettingSource.apply(player))), false);
+                    return 1;
                 })
                 .then(Commands.argument("enabled", BooleanArgument.bool())
                         .requires(PermissionPredicates.custom(context -> canUsePersonal(context, personalPermission), true))
@@ -207,8 +566,11 @@ public final class Fly {
                 .then(Commands.literal("global")
                         .requires(PermissionPredicates.custom(context -> canUseFeature(context, globalPermission)
                                 || canUseFeature(context, forcePermission), true))
-                        .executes(context -> changeGlobalValue(context.getSource(), globalPermission, forcePermission,
-                                optionKey, !globalValue.getAsBoolean(), forced.getAsBoolean(), setGlobal))
+                        .executes(context -> {
+                            context.getSource().sendSuccess(() -> globalSettingMessage(optionKey,
+                                    globalValue.getAsBoolean(), forced.getAsBoolean()), false);
+                            return 1;
+                        })
                         .then(Commands.argument("enabled", BooleanArgument.bool())
                                 .executes(context -> changeGlobalValue(context.getSource(), globalPermission, forcePermission,
                                         optionKey, BooleanArgument.getBool(context, "enabled"), forced.getAsBoolean(), setGlobal))
@@ -248,7 +610,13 @@ public final class Fly {
     }
 
     private boolean canUse(PermissionContextOwner owner) {
-        return canUseFeature(owner, FlightPermission.FLY);
+        if (canUseFeature(owner, FlightPermission.FLY)) {
+            return true;
+        }
+        PermissionContext context = owner.getPermissionContext();
+        return context.type() == PermissionContext.Type.PLAYER
+                && activeGrant(context.uuid(), System.currentTimeMillis()) != null
+                && owner.checkPermission(FlightPermission.FLY.node, Boolean.TRUE);
     }
 
     private boolean canUseFeature(PermissionContextOwner owner, FlightPermission permission) {
@@ -271,7 +639,9 @@ public final class Fly {
     }
 
     private void requireAccess(CommandSourceStack source, FlightPermission permission) throws CommandSyntaxException {
-        requireFeature(source, FlightPermission.FLY);
+        if (!canUse(source)) {
+            requireFeature(source, FlightPermission.FLY);
+        }
         if (permission != FlightPermission.FLY) {
             requireFeature(source, permission);
         }
@@ -281,25 +651,32 @@ public final class Fly {
         return config.allowsDimension(player.level().dimension().identifier());
     }
 
-    private int toggleFly(CommandSourceStack source) throws CommandSyntaxException {
+    private int setOwnFlight(CommandSourceStack source, Boolean value) throws CommandSyntaxException {
         requireAccess(source, FlightPermission.FLY);
         ServerPlayer player = source.getPlayerOrException();
-        if (player.hasAttached(SAVED_FLIGHT_SPEED)) {
-            disable(player);
-            source.sendSuccess(() -> message("flight.disabled"), false);
+        boolean enabled = value == null ? !player.hasAttached(SAVED_FLIGHT_SPEED) : value;
+        if (enabled) {
+            startFlight(player, true);
         } else {
-            if (!allowsDimension(player)) {
-                throw error("dimension_denied");
-            }
-            float speed = player.getAbilities().getFlyingSpeed();
-            player.setAttached(SAVED_FLIGHT_SPEED, speed);
-            enable(player, speed, true);
-            source.sendSuccess(() -> message("flight.enabled"), false);
+            disable(player);
         }
+        source.sendSuccess(() -> message(enabled ? "flight.enabled" : "flight.disabled"), false);
         return 1;
     }
 
+    private void startFlight(ServerPlayer player, boolean takeOff) throws CommandSyntaxException {
+        if (!allowsDimension(player)) {
+            throw error("dimension_denied");
+        }
+        if (!player.hasAttached(SAVED_FLIGHT_SPEED)) {
+            float speed = player.getAbilities().getFlyingSpeed();
+            player.setAttached(SAVED_FLIGHT_SPEED, speed);
+            enable(player, speed, takeOff || player.getAbilities().flying);
+        }
+    }
+
     void restore(ServerPlayer player) {
+        updateGrant(player, System.currentTimeMillis());
         Float speed = player.getAttached(SAVED_FLIGHT_SPEED);
         if (speed == null) {
             return;
@@ -376,20 +753,29 @@ public final class Fly {
         if (!players.containsKey(player.getUUID())) {
             throw error("enable_flight");
         }
-        if (speed > config.maxSpeed()) {
-            throw error("speed_limit", config.maxSpeed());
+        float limit = speedLimit(player);
+        if (speed > limit) {
+            throw error("speed_limit", limit);
         }
-        float flyingSpeed = VANILLA_SPEED * speed;
-        player.setAttached(SAVED_FLIGHT_SPEED, flyingSpeed);
-        player.getAbilities().setFlyingSpeed(flyingSpeed);
-        player.onUpdateAbilities();
+        applySpeed(player, speed);
         source.sendSuccess(() -> message("speed.set", speed), false);
         return 1;
     }
 
+    private void applySpeed(ServerPlayer player, float multiplier) {
+        float speed = VANILLA_SPEED * multiplier;
+        player.setAttached(SAVED_FLIGHT_SPEED, speed);
+        player.getAbilities().setFlyingSpeed(effectiveSpeed(player, speed));
+        player.onUpdateAbilities();
+    }
+
+    private float speedLimit(ServerPlayer player) {
+        return config.effectiveMaxSpeed(player.level().dimension().identifier());
+    }
+
     private float effectiveSpeed(ServerPlayer player, float savedSpeed) {
         float permittedSpeed = canUseFeature(player, FlightPermission.SPEED) ? savedSpeed : VANILLA_SPEED;
-        return Math.clamp(permittedSpeed, VANILLA_SPEED * FlyConfig.MIN_SPEED, VANILLA_SPEED * config.maxSpeed());
+        return Math.clamp(permittedSpeed, VANILLA_SPEED * FlyConfig.MIN_SPEED, VANILLA_SPEED * speedLimit(player));
     }
 
     private int setMaxSpeed(CommandSourceStack source, float speed) throws CommandSyntaxException {
@@ -426,19 +812,39 @@ public final class Fly {
 
     private int showStatus(CommandSourceStack source) throws CommandSyntaxException {
         ServerPlayer player = source.getPlayerOrException();
-        UUID id = player.getUUID();
-        Abilities abilities = player.getAbilities();
+        source.sendSuccess(() -> status(player, false), false);
+        return 1;
+    }
+
+    private String flightState(ServerPlayer player) {
+        if (players.containsKey(player.getUUID())) {
+            return player.getAbilities().flying ? "flying" : "grounded";
+        }
+        return player.hasAttached(SAVED_FLIGHT_SPEED) ? "paused" : "disabled";
+    }
+
+    private Component speedStatus(ServerPlayer player) {
         Float savedSpeed = player.getAttached(SAVED_FLIGHT_SPEED);
-        String state = players.containsKey(id) ? (abilities.flying ? "flying" : "grounded")
-                : savedSpeed != null ? "paused" : "disabled";
-        Component speed = savedSpeed == null
-                ? message("status.speed", speedMultiplier(abilities.getFlyingSpeed()), config.maxSpeed())
-                : message("status.speed_saved", speedMultiplier(abilities.getFlyingSpeed()), config.maxSpeed(),
-                        speedMultiplier(savedSpeed));
-        source.sendSuccess(() -> Component.empty()
-                .append(message("status.flight", message("state." + state))).append("\n")
-                .append(speed).append("\n")
-                .append(message("status.dimension", player.level().dimension().identifier().toString(),
+        float currentSpeed = speedMultiplier(player.getAbilities().getFlyingSpeed());
+        Identifier dimension = player.level().dimension().identifier();
+        MutableComponent speed = (savedSpeed == null
+                ? message("status.speed", currentSpeed, config.maxSpeed())
+                : message("status.speed_saved", currentSpeed, config.maxSpeed(), speedMultiplier(savedSpeed))).copy();
+        if (config.dimensionMaxSpeed(dimension) != null) {
+            speed.append("\n").append(dimensionSpeedMessage(dimension));
+        }
+        return speed;
+    }
+
+    private Component status(ServerPlayer player, boolean showName) {
+        UUID id = player.getUUID();
+        Identifier dimension = player.level().dimension().identifier();
+        Component state = message("state." + flightState(player));
+        MutableComponent result = Component.empty()
+                .append(showName ? message("player.status", player.getDisplayName(), state)
+                        : message("status.flight", state)).append("\n")
+                .append(speedStatus(player)).append("\n")
+                .append(message("status.dimension", dimension.toString(),
                         message(allowsDimension(player) ? "state.allowed" : "state.disabled"))).append("\n")
                 .append(message("status.fall_damage", enabledText(fallDamageEnabled(player)),
                         message(canUseFeature(player, FlightPermission.FALL_DAMAGE)
@@ -458,8 +864,13 @@ public final class Fly {
                                 : settingSource(config.isForced(FlightOption.SAFE_EXIT))))).append("\n")
                 .append(message("status.permissions", enabledText(canUse(player)),
                         enabledText(canUseFeature(player, FlightPermission.SPEED)),
-                        enabledText(canUseFeature(player, FlightPermission.NOCLIP)))), false);
-        return 1;
+                        enabledText(canUseFeature(player, FlightPermission.NOCLIP))));
+        long now = System.currentTimeMillis();
+        FlightGrant grant = activeGrant(id, now);
+        if (grant != null) {
+            result.append("\n").append(message("grant.remaining", grant.secondsLeft(now)));
+        }
+        return result;
     }
 
     private static float speedMultiplier(float speed) {
@@ -538,12 +949,15 @@ public final class Fly {
         return 1;
     }
 
+    private static Component globalSettingMessage(String optionKey, boolean enabled, boolean forced) {
+        return message(forced ? "setting.global_locked" : "setting.global", message(optionKey), enabledText(enabled));
+    }
+
     private static void announceGlobalSetting(CommandSourceStack source, String optionKey, boolean enabled, boolean forced) {
         if (source.isSilent()) {
             return;
         }
-        Component announcement = message(forced ? "setting.global_locked" : "setting.global",
-                message(optionKey), enabledText(enabled));
+        Component announcement = globalSettingMessage(optionKey, enabled, forced);
         MinecraftServer server = source.getServer();
         server.getPlayerList().broadcastSystemMessage(announcement, false);
 
@@ -645,6 +1059,8 @@ public final class Fly {
 
     void leave(ServerPlayer player) {
         // Login rechecks the saved flight and can relocate a player who logged out inside a block.
+        grantWarnings.remove(player.getUUID());
+        actionBarVisible.remove(player.getUUID());
         syncFlightOption(player, ServerFlying.ACTIVE_NOCLIP, false);
         clearAbilities(player);
     }
@@ -674,8 +1090,14 @@ public final class Fly {
     }
 
     void tick(MinecraftServer server) {
+        long now = System.currentTimeMillis();
+        boolean refreshHud = server.getTickCount() % 20 == 0;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            updateGrant(player, now);
             reconcileFlight(player);
+            if (refreshHud) {
+                updateActionBar(player, now);
+            }
         }
     }
 
