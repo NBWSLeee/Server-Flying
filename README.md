@@ -135,9 +135,9 @@ Server Flying checks Fabric nodes named `serverflying:<feature>` using the lower
 
 Permission levels, speed limits, dimension restrictions, fall damage, noclip, Translucent View, instant stop, safe noclip exit, language preferences, temporary grants, speed presets, and action bar settings persist in `config/serverflying.properties`.
 
-`maxSpeed` defaults to `100`. Optional dimension limits are saved as `dimensionMaxSpeed.<dimension>`. `disabledDimensions` is a comma-separated list of dimension IDs and defaults to empty. `noclip` sets the global default for flying through blocks, and `forceNoclip` locks that value for all players with noclip permission. Both default to `false`. `safeExit` defaults to `true`, and its global lock `forceSafeExit` defaults to `false`.
+`maxSpeed` defaults to `100`. Optional dimension limits are saved as `dimensionMaxSpeed.<dimension>`. `disabledDimensions` is a comma-separated list of dimension IDs and defaults to empty. `fallDamage` sets the global default for fall damage while Server Flying grants flight, and `forceFallDamage` locks that value for all players with the fall damage permission. Both default to `false`. `noclip` sets the global default for flying through blocks, and `forceNoclip` locks that value for all players with noclip permission. Both default to `false`. `safeExit` defaults to `true`, and its global lock `forceSafeExit` defaults to `false`.
 
-`translucentView` sets the global default for Translucent View, and `forceTranslucentView` locks that value. Both default to `false`.
+`translucentView` sets the global default for Translucent View, and `forceTranslucentView` locks that value. Both default to `false`. `instantStop` sets the global default for instant stop, and `forceInstantStop` locks that value. Both default to `false`.
 
 The server automatically adjusts the movement limit for active `/fly` flight based on the approved speed and continues to check movement against that limit.
 
