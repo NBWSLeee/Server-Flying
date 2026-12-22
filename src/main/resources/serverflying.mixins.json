@@ -6,6 +6,7 @@
   "client": [
     "CameraMixin",
     "ChunkSectionLayerMixin",
+    "EntityRendererMixin",
     "LevelExtractorMixin",
     "LevelRendererMixin",
     "LocalPlayerMixin",
