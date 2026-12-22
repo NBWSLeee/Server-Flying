@@ -12,7 +12,7 @@ Server Flying adds `/fly` to Fabric servers. Players can toggle flight, adjust t
 
 | Minecraft | Mod version | Source branch | Java | Fabric Loader | Fabric API |
 | --- | --- | --- | --- | --- | --- |
-| 26.4 | `1.6.0+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
+| 26.4 | `1.6.1+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
 
 ## Installation
 
@@ -164,8 +164,8 @@ To publish notes from a local Markdown file without adding it to the repository,
 
 ```sh
 gh workflow run release-publish.yml --repo NBWSLeee/Server-Flying --ref master \
-  -f source_branch=26.4 -f release_tag=v1.6.0 \
-  -f 'release_title=Server Flying 1.6.0' -F release_notes=@./release-notes.md
+  -f source_branch=26.4 -f release_tag=v1.6.1 \
+  -f 'release_title=Server Flying 1.6.1' -F release_notes=@./release-notes.md
 ```
 
 The file keeps its Markdown line breaks. Use a blank line between paragraphs or a Markdown hard break when two lines within one paragraph should display on separate lines.
