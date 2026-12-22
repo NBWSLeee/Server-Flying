@@ -13,7 +13,6 @@
     "RenderSectionRegionMixin",
     "RenderSetupTextureAccessor",
     "RenderTypeTextureAccessor",
-    "ScreenEffectRendererMixin",
     "SectionCompilerMixin",
     "ShaderManagerMixin",
     "SubmitNodeCollectionMixin",
