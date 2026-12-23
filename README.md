@@ -13,11 +13,12 @@ Server Flying adds `/fly` to Fabric servers. Players can toggle flight, adjust t
 | Minecraft | Mod version | Source branch | Java | Fabric Loader | Fabric API |
 | --- | --- | --- | --- | --- | --- |
 | 26.4 | `1.6.1+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
+| 26.4.1 | `1.6.1+26.4.1` | [`26.4.1`](https://github.com/NBWSLeee/Server-Flying/tree/26.4.1) | 25+ | 0.20.1+ | 0.169.4+26.4.1 |
 
 ## Installation
 
 1. Find your server's Minecraft version in the table and install the listed Java, Fabric Loader, and Fabric API versions.
-2. Download the matching Server Flying JAR or build it from the matching source branch. [GitHub Releases](https://github.com/NBWSLeee/Server-Flying/releases) · [Build from source](#build-from-source)
+2. Download the matching Server Flying JAR, or build it from the matching source branch — see that branch's README for build instructions. [GitHub Releases](https://github.com/NBWSLeee/Server-Flying/releases)
 3. Put the JAR in the server's `mods/` folder and restart the server.
 4. Players who want to use `/fly noclip`, `/fly translucentView`, or `/fly instantStop` also need the matching Server Flying JAR and Fabric API in their Fabric client's `mods/` folder.
 
@@ -140,18 +141,6 @@ Permission levels, speed limits, dimension restrictions, fall damage, noclip, Tr
 `translucentView` sets the global default for Translucent View, and `forceTranslucentView` locks that value. Both default to `false`. `instantStop` sets the global default for instant stop, and `forceInstantStop` locks that value. Both default to `false`.
 
 The server automatically adjusts the movement limit for active `/fly` flight based on the approved speed and continues to check movement against that limit.
-
-## Build from source
-
-Check out the branch for the Minecraft version you want to build. For example, use these commands for Minecraft 26.4.
-
-```sh
-git clone --branch 26.4 https://github.com/NBWSLeee/Server-Flying.git
-cd Server-Flying
-./gradlew build
-```
-
-The build runs the server regression tests and writes the mod JAR to `build/libs/`. Use the JAR without the `-sources` suffix. You can also run `./gradlew runClient` to test in a local world.
 
 ## Publishing releases
 
