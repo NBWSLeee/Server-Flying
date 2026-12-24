@@ -163,6 +163,10 @@ To send an existing release, open **Actions → Release / Send to Telegram → R
 
 Both workflows use the repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Separate multiple channel IDs with commas, semicolons, or line breaks. The bot needs permission to post in each channel.
 
+## Acknowledgements
+
+Server Flying was inspired by aeroalpine's [Serverside Fly Mod](https://github.com/AeroAlpine/Serverside-Fly-Mod).
+
 ## License
 
 Copyright 2026 MicroMoon (NBWSLeee)
