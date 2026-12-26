@@ -42,7 +42,6 @@ final class FlyConfig {
     private final Path path;
     private Properties properties = new Properties();
     private float maxSpeed = DEFAULT_MAX_SPEED;
-    private float verticalSpeedMultiplier = DEFAULT_VERTICAL_SPEED_MULTIPLIER;
     private Set<String> disabledDimensions = Set.of();
 
     FlyConfig(Path path) throws IOException {
@@ -71,11 +70,16 @@ final class FlyConfig {
                         throw new IOException(key + " must be true or false in " + path);
                     }
                     loaded.setProperty(key, value);
+                } else if (Arrays.stream(SpeedAxis.values()).anyMatch(axis -> axis.lockKey.equals(key))) {
+                    String value = loaded.getProperty(key).trim();
+                    if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) {
+                        throw new IOException(key + " must be true or false in " + path);
+                    }
+                    loaded.setProperty(key, value);
                 }
             }
         }
         float loadedMaxSpeed;
-        float loadedVerticalMultiplier;
         Set<String> loadedDisabledDimensions;
         try {
             for (FlightPermission permission : FlightPermission.values()) {
@@ -87,8 +91,13 @@ final class FlyConfig {
                 }
             }
             loadedMaxSpeed = parseSpeed(MAX_SPEED, loaded.getProperty(MAX_SPEED, Float.toString(DEFAULT_MAX_SPEED)).trim());
-            loadedVerticalMultiplier = parseVerticalMultiplier(
-                    loaded.getProperty(VERTICAL_SPEED_MULTIPLIER, Float.toString(DEFAULT_VERTICAL_SPEED_MULTIPLIER)).trim());
+            for (SpeedAxis axis : SpeedAxis.values()) {
+                for (String key : loaded.stringPropertyNames()) {
+                    if (axis.matches(key) && !key.equals(axis.lockKey)) {
+                        loaded.setProperty(key, Float.toString(axis.parse(loaded.getProperty(key).trim())));
+                    }
+                }
+            }
             for (String key : loaded.stringPropertyNames()) {
                 String value = loaded.getProperty(key).trim();
                 if (key.startsWith(DIMENSION_SPEED_PREFIX) || key.startsWith(PRESET_PREFIX)) {
@@ -121,7 +130,6 @@ final class FlyConfig {
         }
         properties = loaded;
         maxSpeed = loadedMaxSpeed;
-        verticalSpeedMultiplier = loadedVerticalMultiplier;
         disabledDimensions = loadedDisabledDimensions;
         if (!exists) {
             save(loaded);
@@ -167,15 +175,6 @@ final class FlyConfig {
     void setMaxSpeed(float value) throws IOException {
         save(MAX_SPEED, Float.toString(value));
         maxSpeed = value;
-    }
-
-    float verticalSpeedMultiplier() {
-        return verticalSpeedMultiplier;
-    }
-
-    void setVerticalSpeedMultiplier(float value) throws IOException {
-        save(VERTICAL_SPEED_MULTIPLIER, Float.toString(value));
-        verticalSpeedMultiplier = value;
     }
 
     Float dimensionMaxSpeed(Identifier dimension) {
@@ -245,15 +244,6 @@ final class FlyConfig {
         return speed;
     }
 
-    private static float parseVerticalMultiplier(String value) {
-        float multiplier = Float.parseFloat(value);
-        if (!(multiplier >= MIN_VERTICAL_SPEED_MULTIPLIER && multiplier <= MAX_VERTICAL_SPEED_MULTIPLIER)) {
-            throw new IllegalArgumentException(VERTICAL_SPEED_MULTIPLIER + " must be between "
-                    + MIN_VERTICAL_SPEED_MULTIPLIER + " and " + MAX_VERTICAL_SPEED_MULTIPLIER);
-        }
-        return multiplier;
-    }
-
     boolean allowsDimension(Identifier dimension) {
         return !disabledDimensions.contains(dimension.toString());
     }
@@ -303,6 +293,36 @@ final class FlyConfig {
 
     void setPlayerValue(FlightOption option, UUID player, Boolean enabled) throws IOException {
         save(option.playerKey(player), enabled == null ? null : enabled.toString());
+    }
+
+    float globalSpeedValue(SpeedAxis axis) {
+        String value = properties.getProperty(axis.key);
+        return value == null ? axis.defaultValue : Float.parseFloat(value);
+    }
+
+    boolean isSpeedForced(SpeedAxis axis) {
+        return Boolean.parseBoolean(properties.getProperty(axis.lockKey));
+    }
+
+    float playerSpeedValue(SpeedAxis axis, UUID player) {
+        String override = properties.getProperty(axis.playerKey(player));
+        return isSpeedForced(axis) || override == null ? globalSpeedValue(axis) : Float.parseFloat(override);
+    }
+
+    String speedSource(SpeedAxis axis, UUID player) {
+        return settingSource(isSpeedForced(axis), axis.playerKey(player));
+    }
+
+    void setGlobalSpeedValue(SpeedAxis axis, float value, boolean forced) throws IOException {
+        Properties updated = new Properties();
+        updated.putAll(properties);
+        updated.setProperty(axis.key, Float.toString(axis.parse(Float.toString(value))));
+        updated.setProperty(axis.lockKey, Boolean.toString(forced));
+        save(updated);
+    }
+
+    void setPlayerSpeedValue(SpeedAxis axis, UUID player, Float value) throws IOException {
+        save(axis.playerKey(player), value == null ? null : Float.toString(axis.parse(value.toString())));
     }
 
     // --- Flight access groups (whitelist/blacklist) ---
@@ -458,7 +478,11 @@ final class FlyConfig {
         PRESET("preset", 0),
         ACTION_BAR("actionBar", 0),
         MAX_SPEED("maxSpeed", 2),
-        VERTICAL_SPEED("verticalSpeed", 2),
+        VERTICAL_SPEED("verticalSpeed", 0),
+        SPEED_GLOBAL("speedGlobal", 2),
+        SPEED_FORCE("speedForce", 2),
+        VERTICAL_SPEED_GLOBAL("verticalSpeedGlobal", 2),
+        VERTICAL_SPEED_FORCE("verticalSpeedForce", 2),
         DIMENSION("dimension", 2),
         DIMENSION_SPEED("dimensionSpeed", 2),
         PLAYER("player", 2),
@@ -531,6 +555,57 @@ final class FlyConfig {
 
         private String playerKey(UUID player) {
             return playerPrefix + player;
+        }
+    }
+
+    /**
+     * A flight speed axis (horizontal or vertical) that follows the same personal/global/forced-global
+     * pattern as {@link FlightOption}, but for a float multiplier instead of a boolean.
+     */
+    enum SpeedAxis {
+        HORIZONTAL(FlightPermission.SPEED, FlightPermission.SPEED_GLOBAL, FlightPermission.SPEED_FORCE,
+                "horizontalSpeedMultiplier", "forceSpeedHorizontal", MIN_SPEED, DEFAULT_MAX_SPEED, 1.0f),
+        VERTICAL(FlightPermission.VERTICAL_SPEED, FlightPermission.VERTICAL_SPEED_GLOBAL,
+                FlightPermission.VERTICAL_SPEED_FORCE, VERTICAL_SPEED_MULTIPLIER, "forceSpeedVertical",
+                MIN_VERTICAL_SPEED_MULTIPLIER, MAX_VERTICAL_SPEED_MULTIPLIER, DEFAULT_VERTICAL_SPEED_MULTIPLIER);
+
+        final String key;
+        final FlightPermission permission;
+        final FlightPermission globalPermission;
+        final FlightPermission forcePermission;
+        final float min;
+        final float max;
+        final float defaultValue;
+        private final String lockKey;
+        private final String playerPrefix;
+
+        SpeedAxis(FlightPermission permission, FlightPermission globalPermission, FlightPermission forcePermission,
+                String key, String lockKey, float min, float max, float defaultValue) {
+            this.key = key;
+            this.permission = permission;
+            this.globalPermission = globalPermission;
+            this.forcePermission = forcePermission;
+            this.lockKey = lockKey;
+            this.min = min;
+            this.max = max;
+            this.defaultValue = defaultValue;
+            this.playerPrefix = key + ".";
+        }
+
+        private boolean matches(String property) {
+            return key.equals(property) || lockKey.equals(property) || property.startsWith(playerPrefix);
+        }
+
+        private String playerKey(UUID player) {
+            return playerPrefix + player;
+        }
+
+        private float parse(String value) {
+            float parsed = Float.parseFloat(value);
+            if (!(parsed >= min && parsed <= max)) {
+                throw new IllegalArgumentException(key + " must be between " + min + " and " + max);
+            }
+            return parsed;
         }
     }
 }
