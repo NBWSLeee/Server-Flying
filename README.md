@@ -1,6 +1,6 @@
-# Server Flying — Minecraft 26.4
+# Server Flying — dev (based on 26.4)
 
-This branch builds Server Flying for Minecraft **26.4**. For commands, configuration, permissions, and the full list of supported versions, see the [main README](https://github.com/NBWSLeee/Server-Flying/blob/master/README.md) on `master`.
+This is the **development branch**, branched from `26.4`. It carries in-progress features that haven't yet been synced back to `26.4`/`26.4.1`, so it may be unstable or ahead of what's released — use the `26.4` branch instead if you just want a stable build. For commands, configuration, permissions, and the full list of supported versions, see the [main README](https://github.com/NBWSLeee/Server-Flying/blob/master/README.md) on `master`.
 
 | Mod version | Java | Fabric Loader | Fabric API |
 | --- | --- | --- | --- |
@@ -9,7 +9,7 @@ This branch builds Server Flying for Minecraft **26.4**. For commands, configura
 ## Build from source
 
 ```sh
-git clone --branch 26.4 https://github.com/NBWSLeee/Server-Flying.git
+git clone --branch dev https://github.com/NBWSLeee/Server-Flying.git
 cd Server-Flying
 ./gradlew build
 ```
