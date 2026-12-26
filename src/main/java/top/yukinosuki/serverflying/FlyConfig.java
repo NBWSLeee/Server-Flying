@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import net.fabricmc.fabric.api.permission.v1.PermissionNode;
 import net.minecraft.resources.Identifier;
 
@@ -22,59 +23,89 @@ final class FlyConfig {
     static final float MIN_SPEED = 0.1f;
     static final float DEFAULT_MAX_SPEED = 100.0f;
     static final int MAX_PRESETS = 16;
+    static final float MIN_VERTICAL_SPEED_MULTIPLIER = 0.1f;
+    static final float MAX_VERTICAL_SPEED_MULTIPLIER = 10.0f;
+    static final float DEFAULT_VERTICAL_SPEED_MULTIPLIER = 1.0f;
     private static final String DIMENSION_SPEED_PREFIX = "dimensionMaxSpeed.";
     private static final String GRANT_PREFIX = "flightGrant.";
     private static final String PRESET_PREFIX = "speedPreset.";
     private static final String ACTION_BAR_PREFIX = "actionBar.";
     private static final String MAX_SPEED = "maxSpeed";
+    private static final String VERTICAL_SPEED_MULTIPLIER = "verticalSpeedMultiplier";
     private static final String DISABLED_DIMENSIONS = "disabledDimensions";
     private static final String SERVER_LANGUAGE = "language.server";
     private static final String PLAYER_LANGUAGE_PREFIX = "language.player.";
+    private static final String GROUP_LIST = "group.list";
+    private static final String GROUP_MEMBERS_PREFIX = "group.members.";
+    private static final String GROUP_WHITELIST = "group.whitelist";
+    private static final String GROUP_BLACKLIST = "group.blacklist";
     private final Path path;
     private Properties properties = new Properties();
     private float maxSpeed = DEFAULT_MAX_SPEED;
+    private float verticalSpeedMultiplier = DEFAULT_VERTICAL_SPEED_MULTIPLIER;
     private Set<String> disabledDimensions = Set.of();
 
     FlyConfig(Path path) throws IOException {
         this.path = path;
+        load();
+    }
+
+    /** Re-reads the settings file from disk, replacing the in-memory configuration. Used by /fly reload. */
+    void reload() throws IOException {
+        load();
+    }
+
+    private void load() throws IOException {
+        Properties loaded = new Properties();
         boolean exists = Files.exists(path);
         if (exists) {
             try (Reader reader = Files.newBufferedReader(path)) {
-                properties.load(reader);
+                loaded.load(reader);
             }
-            properties.remove("bypassMovementChecks");
-            for (String key : properties.stringPropertyNames()) {
+            loaded.remove("bypassMovementChecks");
+            for (String key : loaded.stringPropertyNames()) {
                 if (key.startsWith(ACTION_BAR_PREFIX)
                         || Arrays.stream(FlightOption.values()).anyMatch(option -> option.matches(key))) {
-                    String value = properties.getProperty(key).trim();
+                    String value = loaded.getProperty(key).trim();
                     if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) {
                         throw new IOException(key + " must be true or false in " + path);
                     }
-                    properties.setProperty(key, value);
+                    loaded.setProperty(key, value);
                 }
             }
         }
+        float loadedMaxSpeed;
+        float loadedVerticalMultiplier;
+        Set<String> loadedDisabledDimensions;
         try {
             for (FlightPermission permission : FlightPermission.values()) {
-                String value = properties.getProperty(permission.configKey);
+                String value = loaded.getProperty(permission.configKey);
                 if (value != null) {
                     int level = Integer.parseInt(value.trim());
                     checkPermissionLevel(permission, level);
-                    properties.setProperty(permission.configKey, Integer.toString(level));
+                    loaded.setProperty(permission.configKey, Integer.toString(level));
                 }
             }
-            maxSpeed = parseSpeed(MAX_SPEED, properties.getProperty(MAX_SPEED, Float.toString(DEFAULT_MAX_SPEED)).trim());
-            for (String key : properties.stringPropertyNames()) {
-                String value = properties.getProperty(key).trim();
+            loadedMaxSpeed = parseSpeed(MAX_SPEED, loaded.getProperty(MAX_SPEED, Float.toString(DEFAULT_MAX_SPEED)).trim());
+            loadedVerticalMultiplier = parseVerticalMultiplier(
+                    loaded.getProperty(VERTICAL_SPEED_MULTIPLIER, Float.toString(DEFAULT_VERTICAL_SPEED_MULTIPLIER)).trim());
+            for (String key : loaded.stringPropertyNames()) {
+                String value = loaded.getProperty(key).trim();
                 if (key.startsWith(DIMENSION_SPEED_PREFIX) || key.startsWith(PRESET_PREFIX)) {
-                    properties.setProperty(key, Float.toString(parseSpeed(key, value)));
+                    loaded.setProperty(key, Float.toString(parseSpeed(key, value)));
                 } else if (key.startsWith(GRANT_PREFIX)) {
                     FlightGrant grant = FlightGrant.parse(value);
-                    properties.setProperty(key, grant.encode());
+                    loaded.setProperty(key, grant.encode());
+                } else if (key.startsWith(GROUP_MEMBERS_PREFIX)) {
+                    for (String member : value.split(",", -1)) {
+                        if (!member.isBlank()) {
+                            UUID.fromString(member.trim());
+                        }
+                    }
                 }
             }
             Set<String> dimensions = new TreeSet<>();
-            for (String entry : properties.getProperty(DISABLED_DIMENSIONS, "").split(",")) {
+            for (String entry : loaded.getProperty(DISABLED_DIMENSIONS, "").split(",")) {
                 if (entry.isBlank()) {
                     continue;
                 }
@@ -84,12 +115,16 @@ final class FlyConfig {
                 }
                 dimensions.add(dimension.toString());
             }
-            disabledDimensions = Set.copyOf(dimensions);
+            loadedDisabledDimensions = Set.copyOf(dimensions);
         } catch (IllegalArgumentException exception) {
             throw new IOException("Invalid flight settings in " + path + ": " + exception.getMessage(), exception);
         }
+        properties = loaded;
+        maxSpeed = loadedMaxSpeed;
+        verticalSpeedMultiplier = loadedVerticalMultiplier;
+        disabledDimensions = loadedDisabledDimensions;
         if (!exists) {
-            save(properties);
+            save(loaded);
         }
     }
 
@@ -132,6 +167,15 @@ final class FlyConfig {
     void setMaxSpeed(float value) throws IOException {
         save(MAX_SPEED, Float.toString(value));
         maxSpeed = value;
+    }
+
+    float verticalSpeedMultiplier() {
+        return verticalSpeedMultiplier;
+    }
+
+    void setVerticalSpeedMultiplier(float value) throws IOException {
+        save(VERTICAL_SPEED_MULTIPLIER, Float.toString(value));
+        verticalSpeedMultiplier = value;
     }
 
     Float dimensionMaxSpeed(Identifier dimension) {
@@ -201,6 +245,15 @@ final class FlyConfig {
         return speed;
     }
 
+    private static float parseVerticalMultiplier(String value) {
+        float multiplier = Float.parseFloat(value);
+        if (!(multiplier >= MIN_VERTICAL_SPEED_MULTIPLIER && multiplier <= MAX_VERTICAL_SPEED_MULTIPLIER)) {
+            throw new IllegalArgumentException(VERTICAL_SPEED_MULTIPLIER + " must be between "
+                    + MIN_VERTICAL_SPEED_MULTIPLIER + " and " + MAX_VERTICAL_SPEED_MULTIPLIER);
+        }
+        return multiplier;
+    }
+
     boolean allowsDimension(Identifier dimension) {
         return !disabledDimensions.contains(dimension.toString());
     }
@@ -252,6 +305,86 @@ final class FlyConfig {
         save(option.playerKey(player), enabled == null ? null : enabled.toString());
     }
 
+    // --- Flight access groups (whitelist/blacklist) ---
+
+    Set<String> groupNames() {
+        Set<String> names = new TreeSet<>();
+        for (String entry : properties.getProperty(GROUP_LIST, "").split(",")) {
+            if (!entry.isBlank()) {
+                names.add(entry.trim());
+            }
+        }
+        return names;
+    }
+
+    boolean groupExists(String name) {
+        return groupNames().contains(name);
+    }
+
+    void createGroup(String name) throws IOException {
+        Set<String> names = new TreeSet<>(groupNames());
+        if (names.add(name)) {
+            save(GROUP_LIST, String.join(",", names));
+        }
+    }
+
+    void deleteGroup(String name) throws IOException {
+        Properties updated = new Properties();
+        updated.putAll(properties);
+        Set<String> names = new TreeSet<>(groupNames());
+        names.remove(name);
+        if (names.isEmpty()) {
+            updated.remove(GROUP_LIST);
+        } else {
+            updated.setProperty(GROUP_LIST, String.join(",", names));
+        }
+        updated.remove(GROUP_MEMBERS_PREFIX + name);
+        if (name.equals(updated.getProperty(GROUP_WHITELIST))) {
+            updated.remove(GROUP_WHITELIST);
+        }
+        if (name.equals(updated.getProperty(GROUP_BLACKLIST))) {
+            updated.remove(GROUP_BLACKLIST);
+        }
+        save(updated);
+    }
+
+    Set<UUID> groupMembers(String name) {
+        Set<UUID> members = new TreeSet<>();
+        for (String entry : properties.getProperty(GROUP_MEMBERS_PREFIX + name, "").split(",")) {
+            if (!entry.isBlank()) {
+                members.add(UUID.fromString(entry.trim()));
+            }
+        }
+        return members;
+    }
+
+    void setGroupMember(String name, UUID player, boolean member) throws IOException {
+        Set<UUID> members = new TreeSet<>(groupMembers(name));
+        if (member) {
+            members.add(player);
+        } else {
+            members.remove(player);
+        }
+        save(GROUP_MEMBERS_PREFIX + name, members.isEmpty() ? null
+                : members.stream().map(UUID::toString).collect(Collectors.joining(",")));
+    }
+
+    String whitelistGroup() {
+        return properties.getProperty(GROUP_WHITELIST);
+    }
+
+    String blacklistGroup() {
+        return properties.getProperty(GROUP_BLACKLIST);
+    }
+
+    void setWhitelistGroup(String name) throws IOException {
+        save(GROUP_WHITELIST, name);
+    }
+
+    void setBlacklistGroup(String name) throws IOException {
+        save(GROUP_BLACKLIST, name);
+    }
+
     private void save(String key, String value) throws IOException {
         Properties updated = new Properties();
         updated.putAll(properties);
@@ -270,9 +403,13 @@ final class FlyConfig {
             try (Writer writer = Files.newBufferedWriter(temporary)) {
                 updated.store(writer, """
                         Server Flying settings.
-                        maxSpeed is a multiplier (0.1 to 100). disabledDimensions is a comma-separated list of dimension IDs.
-                        permissions.<feature>.level sets the minimum OP level (0 to 4).
-                        Use /fly permissions list to see the current settings. Safe noclip exit defaults to true.
+                        maxSpeed is a multiplier (0.1 to 100). verticalSpeedMultiplier scales ascend/descend speed
+                        independently of maxSpeed (0.1 to 10, default 1). disabledDimensions is a comma-separated
+                        list of dimension IDs. permissions.<feature>.level sets the minimum OP level (0 to 4).
+                        group.list is a comma-separated list of flight access groups; group.members.<name> holds a
+                        group's member UUIDs; group.whitelist/group.blacklist name the group (if any) used to
+                        restrict flight access. Use /fly permissions list to see the current settings. Safe noclip
+                        exit defaults to true.
                         """.stripTrailing());
             }
             try {
@@ -321,10 +458,12 @@ final class FlyConfig {
         PRESET("preset", 0),
         ACTION_BAR("actionBar", 0),
         MAX_SPEED("maxSpeed", 2),
+        VERTICAL_SPEED("verticalSpeed", 2),
         DIMENSION("dimension", 2),
         DIMENSION_SPEED("dimensionSpeed", 2),
         PLAYER("player", 2),
         GRANT("grant", 2),
+        GROUP("group", 2),
         SERVER_LANGUAGE("serverLanguage", 2),
         FALL_DAMAGE_GLOBAL("fallDamageGlobal", 2),
         FALL_DAMAGE_FORCE("fallDamageForce", 2),
@@ -337,7 +476,8 @@ final class FlyConfig {
         SAFE_EXIT_GLOBAL("safeExitGlobal", 2),
         SAFE_EXIT_FORCE("safeExitForce", 2),
         LIST("list", 2),
-        MANAGE("manage", 2);
+        MANAGE("manage", 2),
+        RELOAD("reload", 4);
 
         final String key;
         final PermissionNode<Boolean> node;

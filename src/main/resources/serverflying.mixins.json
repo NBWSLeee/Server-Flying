@@ -2,7 +2,7 @@
   "required": true,
   "package": "top.yukinosuki.serverflying.mixin",
   "compatibilityLevel": "JAVA_25",
-  "mixins": ["CommandSourceStackAccessor", "EntityMixin", "PlayerMixin", "ServerPlayerGameModeMixin", "ServerGamePacketListenerMixin", "ServerPlayerMessageMixin", "ServerConsoleMessageMixin"],
+  "mixins": ["CommandSourceStackAccessor", "EntityMixin", "LivingEntityMixin", "PlayerMixin", "ServerPlayerGameModeMixin", "ServerGamePacketListenerMixin", "ServerPlayerMessageMixin", "ServerConsoleMessageMixin"],
   "client": [
     "CameraMixin",
     "ChunkSectionLayerMixin",

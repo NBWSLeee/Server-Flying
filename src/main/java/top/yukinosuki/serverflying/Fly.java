@@ -20,6 +20,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import net.fabricmc.fabric.api.permission.v1.PermissionContext;
@@ -51,6 +52,7 @@ import top.yukinosuki.serverflying.mixin.CommandSourceStackAccessor;
 public final class Fly {
     private static final Pattern GRANT_DURATION = Pattern.compile("([1-9][0-9]{0,6})([smhd])");
     private static final Pattern PRESET_NAME = Pattern.compile("[a-zA-Z0-9_-]{1,24}");
+    private static final Pattern GROUP_NAME = Pattern.compile("[a-zA-Z0-9_-]{1,24}");
     private static final long MAX_GRANT_SECONDS = 30 * 24 * 60 * 60;
     private static final int SLOW_FALL_TICKS = 30 * 20;
     private static final float VANILLA_SPEED = 0.05f;
@@ -60,11 +62,13 @@ public final class Fly {
             Identifier.fromNamespaceAndPath("serverflying", "flight"), Codec.FLOAT.fieldOf("speed").codec());
     private final Map<UUID, FlightState> players = new HashMap<>();
     private final FlyConfig config;
+    private final AuditLog audit;
     private final Map<UUID, Integer> grantWarnings = new HashMap<>();
     private final Set<UUID> actionBarVisible = new HashSet<>();
 
-    Fly(FlyConfig config) {
+    Fly(FlyConfig config, AuditLog audit) {
         this.config = config;
+        this.audit = audit;
     }
 
     public void register(CommandDispatcher<CommandSourceStack> dispatcher) {
@@ -82,6 +86,7 @@ public final class Fly {
                         .executes(context -> showStatus(context.getSource())))
                 .then(languageCommand())
                 .then(maxSpeedCommand())
+                .then(verticalSpeedCommand())
                 .then(Commands.literal("dimension").requires(requirePermission(FlightPermission.DIMENSION))
                         .then(Commands.argument("dimension", DimensionArgument.dimension())
                                 .executes(context -> showDimension(context.getSource(),
@@ -91,6 +96,9 @@ public final class Fly {
                                                 DimensionArgument.getDimension(context, "dimension"),
                                                 BooleanArgument.getBool(context, "allowed"))))))
                 .then(playerCommand())
+                .then(groupCommand())
+                .then(Commands.literal("reload").requires(requirePermission(FlightPermission.RELOAD))
+                        .executes(context -> reloadConfig(context.getSource())))
                 .then(Commands.literal("actionBar")
                         .requires(PermissionPredicates.custom(context -> canUsePersonal(context, FlightPermission.ACTION_BAR), true))
                         .executes(context -> showActionBar(context.getSource()))
@@ -141,6 +149,21 @@ public final class Fly {
                                         .executes(context -> dimensionSpeed(context, FloatArgument.getFloat(context, "limit"), true)))));
     }
 
+    private LiteralArgumentBuilder<CommandSourceStack> verticalSpeedCommand() {
+        return Commands.literal("verticalSpeed").requires(requirePermission(FlightPermission.VERTICAL_SPEED))
+                .executes(context -> {
+                    context.getSource().sendSuccess(() -> message("speed.vertical", config.verticalSpeedMultiplier()), false);
+                    return 1;
+                })
+                .then(Commands.literal("default")
+                        .executes(context -> setVerticalSpeedMultiplier(context.getSource(),
+                                FlyConfig.DEFAULT_VERTICAL_SPEED_MULTIPLIER)))
+                .then(Commands.argument("multiplier", FloatArgument.floatArg(
+                        FlyConfig.MIN_VERTICAL_SPEED_MULTIPLIER, FlyConfig.MAX_VERTICAL_SPEED_MULTIPLIER))
+                        .executes(context -> setVerticalSpeedMultiplier(context.getSource(),
+                                FloatArgument.getFloat(context, "multiplier"))));
+    }
+
     private int dimensionSpeed(CommandContext<CommandSourceStack> context, Float limit, boolean change)
             throws CommandSyntaxException {
         CommandSourceStack source = context.getSource();
@@ -177,6 +200,162 @@ public final class Fly {
                                 .executes(context -> setTargetFlight(context,
                                         BooleanArgument.getBool(context, "enabled"))))
                         .then(grantCommand()));
+    }
+
+    private LiteralArgumentBuilder<CommandSourceStack> groupCommand() {
+        var manage = requirePermission(FlightPermission.GROUP);
+        return Commands.literal("group").requires(manage)
+                .then(Commands.literal("create")
+                        .then(Commands.argument("name", StringArgument.word())
+                                .executes(context -> createGroup(context.getSource(), StringArgument.getString(context, "name")))))
+                .then(Commands.literal("delete")
+                        .then(Commands.argument("name", StringArgument.word())
+                                .executes(context -> deleteGroup(context.getSource(), StringArgument.getString(context, "name")))))
+                .then(Commands.literal("add")
+                        .then(Commands.argument("name", StringArgument.word())
+                                .then(Commands.argument("player", EntityArgument.player())
+                                        .executes(context -> setGroupMember(context, true)))))
+                .then(Commands.literal("remove")
+                        .then(Commands.argument("name", StringArgument.word())
+                                .then(Commands.argument("player", EntityArgument.player())
+                                        .executes(context -> setGroupMember(context, false)))))
+                .then(Commands.literal("list")
+                        .executes(context -> listGroups(context.getSource()))
+                        .then(Commands.argument("name", StringArgument.word())
+                                .executes(context -> listGroupMembers(context.getSource(),
+                                        StringArgument.getString(context, "name")))))
+                .then(Commands.literal("whitelist")
+                        .executes(context -> showGroupMode(context.getSource(), true))
+                        .then(Commands.literal("off").executes(context -> setGroupMode(context.getSource(), true, null)))
+                        .then(Commands.argument("name", StringArgument.word())
+                                .executes(context -> setGroupMode(context.getSource(), true,
+                                        StringArgument.getString(context, "name")))))
+                .then(Commands.literal("blacklist")
+                        .executes(context -> showGroupMode(context.getSource(), false))
+                        .then(Commands.literal("off").executes(context -> setGroupMode(context.getSource(), false, null)))
+                        .then(Commands.argument("name", StringArgument.word())
+                                .executes(context -> setGroupMode(context.getSource(), false,
+                                        StringArgument.getString(context, "name")))));
+    }
+
+    private int createGroup(CommandSourceStack source, String name) throws CommandSyntaxException {
+        checkGroupName(name);
+        if (config.groupExists(name)) {
+            throw error("group_exists", name);
+        }
+        saveSetting(() -> config.createGroup(name), "Could not create the Server Flying group {}", name);
+        source.sendSuccess(() -> message("group.created", name), true);
+        audit.record(source, "created flight group " + name);
+        return 1;
+    }
+
+    private int deleteGroup(CommandSourceStack source, String name) throws CommandSyntaxException {
+        requireGroup(name);
+        saveSetting(() -> config.deleteGroup(name), "Could not delete the Server Flying group {}", name);
+        tick(source.getServer());
+        source.sendSuccess(() -> message("group.deleted", name), true);
+        audit.record(source, "deleted flight group " + name);
+        return 1;
+    }
+
+    private int setGroupMember(CommandContext<CommandSourceStack> context, boolean member) throws CommandSyntaxException {
+        CommandSourceStack source = context.getSource();
+        String name = StringArgument.getString(context, "name");
+        requireGroup(name);
+        ServerPlayer target = EntityArgument.getPlayer(context, "player");
+        boolean already = config.groupMembers(name).contains(target.getUUID());
+        if (member == already) {
+            throw error(member ? "group_already_member" : "group_not_member", target.getDisplayName(), name);
+        }
+        saveSetting(() -> config.setGroupMember(name, target.getUUID(), member),
+                "Could not update the Server Flying group {}", name);
+        tick(source.getServer());
+        source.sendSuccess(() -> message(member ? "group.added" : "group.removed", target.getDisplayName(), name), true);
+        audit.record(source, (member ? "added " : "removed ") + target.getGameProfile().name() + " "
+                + (member ? "to" : "from") + " flight group " + name);
+        return 1;
+    }
+
+    private int listGroups(CommandSourceStack source) {
+        Set<String> names = config.groupNames();
+        if (names.isEmpty()) {
+            source.sendSuccess(() -> message("group.list_empty"), false);
+            return 1;
+        }
+        for (String name : names) {
+            int count = config.groupMembers(name).size();
+            source.sendSuccess(() -> message("group.list_entry", name, count), false);
+        }
+        return 1;
+    }
+
+    private int listGroupMembers(CommandSourceStack source, String name) throws CommandSyntaxException {
+        requireGroup(name);
+        Set<UUID> members = config.groupMembers(name);
+        if (members.isEmpty()) {
+            source.sendSuccess(() -> message("group.members_empty", name), false);
+            return 1;
+        }
+        String joined = members.stream().map(UUID::toString).collect(Collectors.joining(", "));
+        source.sendSuccess(() -> message("group.members_entry", name, joined), false);
+        return 1;
+    }
+
+    private void requireGroup(String name) throws CommandSyntaxException {
+        if (!config.groupExists(name)) {
+            throw error("group_missing", name);
+        }
+    }
+
+    private static void checkGroupName(String name) throws CommandSyntaxException {
+        if (!GROUP_NAME.matcher(name).matches()) {
+            throw error("group_name");
+        }
+    }
+
+    private int showGroupMode(CommandSourceStack source, boolean whitelist) {
+        String name = whitelist ? config.whitelistGroup() : config.blacklistGroup();
+        source.sendSuccess(() -> message(whitelist ? "group.whitelist_status" : "group.blacklist_status",
+                name == null ? message("state.disabled") : name), false);
+        return 1;
+    }
+
+    private int setGroupMode(CommandSourceStack source, boolean whitelist, String name) throws CommandSyntaxException {
+        if (name != null) {
+            requireGroup(name);
+        }
+        saveSetting(() -> {
+            if (whitelist) {
+                config.setWhitelistGroup(name);
+            } else {
+                config.setBlacklistGroup(name);
+            }
+        }, "Could not save the Server Flying {} group", whitelist ? "whitelist" : "blacklist");
+        tick(source.getServer());
+        source.sendSuccess(() -> message(name == null
+                ? (whitelist ? "group.whitelist_cleared" : "group.blacklist_cleared")
+                : (whitelist ? "group.whitelist_set" : "group.blacklist_set"), name), true);
+        audit.record(source, "set the flight " + (whitelist ? "whitelist" : "blacklist") + " to "
+                + (name == null ? "off" : name));
+        return 1;
+    }
+
+    private int reloadConfig(CommandSourceStack source) {
+        try {
+            config.reload();
+        } catch (IOException exception) {
+            ServerFlying.LOGGER.error("Could not reload the Server Flying configuration", exception);
+            source.sendFailure(message("error.reload_failed"));
+            return 0;
+        }
+        MinecraftServer server = source.getServer();
+        tick(server);
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            server.getCommands().sendCommands(player);
+        }
+        source.sendSuccess(() -> message("reload.done"), true);
+        audit.record(source, "reloaded the Server Flying configuration from disk");
+        return 1;
     }
 
     private int setTargetFlight(CommandContext<CommandSourceStack> context, boolean enabled)
@@ -491,6 +670,9 @@ public final class Fly {
                 config.setPlayerLanguage(player, language);
             }
         }, "Could not save the Server Flying language preference");
+        if (server) {
+            audit.record(source, "set the Server Flying console language to " + (language == null ? "default" : language));
+        }
         return showLanguage(source, server);
     }
 
@@ -620,6 +802,9 @@ public final class Fly {
     }
 
     private boolean canUse(PermissionContextOwner owner) {
+        if (!passesGroupAccess(owner)) {
+            return false;
+        }
         if (canUseFeature(owner, FlightPermission.FLY)) {
             return true;
         }
@@ -627,6 +812,21 @@ public final class Fly {
         return context.type() == PermissionContext.Type.PLAYER
                 && activeGrant(context.uuid(), System.currentTimeMillis()) != null
                 && owner.checkPermission(FlightPermission.FLY.node, Boolean.TRUE);
+    }
+
+    /** A player on the active blacklist group, or absent from the active whitelist group, cannot fly. */
+    private boolean passesGroupAccess(PermissionContextOwner owner) {
+        PermissionContext context = owner.getPermissionContext();
+        if (context.type() != PermissionContext.Type.PLAYER) {
+            return true;
+        }
+        UUID id = context.uuid();
+        String blacklist = config.blacklistGroup();
+        if (blacklist != null && config.groupMembers(blacklist).contains(id)) {
+            return false;
+        }
+        String whitelist = config.whitelistGroup();
+        return whitelist == null || config.groupMembers(whitelist).contains(id);
     }
 
     private boolean canUseFeature(PermissionContextOwner owner, FlightPermission permission) {
@@ -650,6 +850,9 @@ public final class Fly {
 
     private void requireAccess(CommandSourceStack source, FlightPermission permission) throws CommandSyntaxException {
         if (!canUse(source)) {
+            if (!passesGroupAccess(source)) {
+                throw error("group_denied");
+            }
             requireFeature(source, FlightPermission.FLY);
         }
         if (permission != FlightPermission.FLY) {
@@ -792,6 +995,15 @@ public final class Fly {
         saveSetting(() -> config.setMaxSpeed(speed), "Could not save the maximum flight speed");
         tick(source.getServer());
         source.sendSuccess(() -> message("speed.maximum_set", speed), true);
+        audit.record(source, "set the maximum flight speed to " + speed + "x");
+        return 1;
+    }
+
+    private int setVerticalSpeedMultiplier(CommandSourceStack source, float multiplier) throws CommandSyntaxException {
+        saveSetting(() -> config.setVerticalSpeedMultiplier(multiplier), "Could not save the vertical flight speed multiplier");
+        tick(source.getServer());
+        source.sendSuccess(() -> message("speed.vertical_set", multiplier), true);
+        audit.record(source, "set the vertical flight speed multiplier to " + multiplier + "x");
         return 1;
     }
 
@@ -807,6 +1019,7 @@ public final class Fly {
         saveSetting(() -> config.setDimensionAllowed(id, allowed), "Could not save the Server Flying setting for {}", id);
         tick(source.getServer());
         source.sendSuccess(() -> message("dimension.setting", id.toString(), enabledText(allowed)), true);
+        audit.record(source, (allowed ? "allowed" : "disallowed") + " flight in dimension " + id);
         return 1;
     }
 
@@ -909,6 +1122,7 @@ public final class Fly {
             refreshFlightOptions(player);
         }
         announceGlobalSetting(source, "option." + option.key, enabled, forced);
+        audit.record(source, "set the global " + option.label + " option to " + enabled + (forced ? " (locked)" : ""));
         return 1;
     }
 
@@ -957,9 +1171,10 @@ public final class Fly {
             return vanillaLimitSquared;
         }
         // Horizontal sprint acceleration is twice the flight ability speed. Vertical input adds three times
-        // that speed. Divide by the fraction of velocity lost per tick to bound sustained flight on both axes.
+        // that speed, scaled by the independent vertical speed multiplier. Divide by the fraction of velocity
+        // lost per tick to bound sustained flight on both axes.
         double horizontalSpeed = 2.0 * approvedSpeed / (1.0 - 0.91f);
-        double verticalSpeed = 3.0 * approvedSpeed / (1.0 - 0.6);
+        double verticalSpeed = 3.0 * approvedSpeed * config.verticalSpeedMultiplier() / (1.0 - 0.6);
         double flightLimitSquared = horizontalSpeed * horizontalSpeed + verticalSpeed * verticalSpeed;
         return (float) Math.max(vanillaLimitSquared, flightLimitSquared);
     }
@@ -1012,6 +1227,7 @@ public final class Fly {
             server.getCommands().sendCommands(player);
         }
         source.sendSuccess(() -> permissionLevelText(permission.key, level), true);
+        audit.record(source, "set the minimum OP level for " + permission.key + " to " + level);
         return 1;
     }
 
