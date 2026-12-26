@@ -12,8 +12,8 @@ Server Flying adds `/fly` to Fabric servers. Players can toggle flight, adjust t
 
 | Minecraft | Mod version | Source branch | Java | Fabric Loader | Fabric API |
 | --- | --- | --- | --- | --- | --- |
-| 26.4 | `1.6.1+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
-| 26.4.1 | `1.6.1+26.4.1` | [`26.4.1`](https://github.com/NBWSLeee/Server-Flying/tree/26.4.1) | 25+ | 0.20.1+ | 0.169.4+26.4.1 |
+| 26.4 | `1.7.0+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
+| 26.4.1 | `1.7.0+26.4.1` | [`26.4.1`](https://github.com/NBWSLeee/Server-Flying/tree/26.4.1) | 25+ | 0.20.1+ | 0.169.4+26.4.1 |
 
 ## Installation
 
@@ -70,6 +70,15 @@ Flight is available to everyone by default. Personal commands require `fly` acce
 | `/fly safeExit global [true\|false]` | Show or set the server default for safe noclip exit | `safeExitGlobal` |
 | `/fly safeExit global <true\|false> force` | Set the global safe noclip exit value and lock it | `safeExitGlobal`, `safeExitForce` |
 | `/fly safeExit global force <true\|false>` | Lock or unlock the current global safe noclip exit value | `safeExitForce` |
+| `/fly group create <name>` | Create an empty flight access group | `group` |
+| `/fly group delete <name>` | Delete a group and clear it from the whitelist/blacklist if active | `group` |
+| `/fly group add <name> <player>` | Add an online player to a group | `group` |
+| `/fly group remove <name> <player>` | Remove an online player from a group | `group` |
+| `/fly group list [name]` | List all groups and their member counts, or one group's members | `group` |
+| `/fly group whitelist [name\|off]` | Show, set, or clear the group used as the flight whitelist | `group` |
+| `/fly group blacklist [name\|off]` | Show, set, or clear the group used as the flight blacklist | `group` |
+| `/fly verticalSpeed [multiplier\|default]` | Show or set the ascend/descend speed multiplier (`0.1`–`10`, default `1`), independent of `/fly speed` | `verticalSpeed` |
+| `/fly reload` | Reload `config/serverflying.properties` from disk without restarting the server | `reload` |
 | `/fly permissions list [feature]` | Show the minimum OP level for one feature or list all levels | `list` |
 | `/fly permissions set <feature> <level>` | Set a feature's minimum OP level from `0` to `4` | `manage` |
 
@@ -89,7 +98,7 @@ Enable `/fly actionBar true` to see your flight state, current speed, and any re
 
 Fall damage is disabled by default while Server Flying grants flight. When enabled, normal fall damage applies after you stop flying even while `/fly` is still enabled.
 
-Noclip is off by default. When enabled, you can fly through blocks while actively flying with `/fly`. When the camera enters a block during noclip, the client draws visible terrain at 25% opacity and hides the first-person block overlay. Your game mode and its interaction permissions still apply. Block collision resumes when you stop flying.
+Noclip is off by default. When enabled, you can fly through blocks while actively flying with `/fly`. When the camera enters a block during noclip, the client draws visible terrain at 25% opacity and hides the first-person block overlay. Your game mode and its interaction permissions still apply. Block collision resumes when you stop flying. Noclipping players also stop colliding with other entities: they cannot push mobs or players aside while phasing through them, and other entities cannot push them either. Normal pushing resumes immediately once noclip ends.
 
 Translucent View is off by default. Use `/fly translucentView true` while flying to draw visible terrain at 25% opacity, even in open air. This setting works independently of noclip. With Translucent View off, terrain becomes translucent only when the camera enters a block during noclip. The client keeps drawing each chunk until its replacement is ready, so switching views does not blank the terrain.
 
@@ -100,6 +109,14 @@ Instant stop is off by default. While flying with `/fly`, releasing the directio
 A global lock overrides personal settings and blocks personal changes for that setting. Unlocking restores previously saved personal overrides. `/fly status` shows whether each setting comes from a personal override, the global default, or a global lock.
 
 Changes to global settings for fall damage, noclip, Translucent View, instant stop, and safe noclip exit announce the result in chat to all online players. This includes setting the default, locking it, and unlocking it. Each player sees the message in their chosen language. The server console also shows the result, and RCON receives a reply when it runs the command. Personal changes send feedback to the player who made them.
+
+Flight access groups restrict who can use `/fly` as a whitelist or a blacklist. Create a group with `/fly group create trusted`, add or remove online players with `/fly group add trusted Alex` / `/fly group remove trusted Alex`, and see its members with `/fly group list trusted` (or `/fly group list` for every group). Activate a group with `/fly group whitelist trusted` or `/fly group blacklist trusted`, and clear it with `off`. A blacklist blocks its members from using `/fly` regardless of their other permissions; a whitelist restricts `/fly` to only its members. Activating, deactivating, or editing a group applies immediately to anyone already flying, not just to future uses of `/fly`. Deleting the active whitelist or blacklist group clears the restriction for everyone. Group membership is checked in addition to OP level and Fabric permission nodes, not instead of them.
+
+`/fly verticalSpeed` scales ascend and descend speed independently of `/fly speed`, from `0.1` to `10` with a default of `1`. Run `/fly verticalSpeed` alone to see the current value, or `/fly verticalSpeed default` to reset it.
+
+`/fly reload` re-reads `config/serverflying.properties` from disk and applies the changes — including to online players' flight state — without restarting the server. If the file fails to parse, the previous configuration stays in effect and the command reports the failure.
+
+Every change to a global setting — speed limits, dimension access, global flight options and their locks, permission levels, flight access groups, and config reloads — is appended to `config/serverflying-audit.log` with a timestamp, the responsible player (name and UUID) or console/RCON source, and a description of the change. The log is append-only and is not rotated by the mod.
 
 ## Languages
 
@@ -122,9 +139,10 @@ Use `/fly permissions list` to see current minimum OP levels, or add a feature k
 | --- | --- |
 | `fly`, `speed`, `status`, `language`, `preset`, `actionBar` | 0 |
 | `fallDamage`, `noclip`, `translucentView`, `instantStop`, `safeExit` | 0 |
-| `maxSpeed`, `dimension`, `dimensionSpeed`, `player`, `grant`, `serverLanguage`, `list`, `manage` | 2 |
+| `maxSpeed`, `dimension`, `dimensionSpeed`, `player`, `grant`, `serverLanguage`, `list`, `manage`, `group`, `verticalSpeed` | 2 |
 | `fallDamageGlobal`, `noclipGlobal`, `translucentViewGlobal`, `instantStopGlobal`, `safeExitGlobal` | 2 |
 | `fallDamageForce`, `noclipForce`, `translucentViewForce`, `instantStopForce`, `safeExitForce` | 2 |
+| `reload` | 4 |
 
 Viewing the list and editing permissions both default to OP level 2. Configure them separately with `list` and `manage`. For example, `/fly permissions set list 1` lets players with OP level 1 or higher view the list. `/fly permissions set manage 3` requires OP level 3 or higher for future edits, including changes to `manage` itself. Changes take effect immediately and are saved as `permissions.<feature>.level` in `config/serverflying.properties`.
 
