@@ -1,6 +1,7 @@
 package top.yukinosuki.serverflying;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentSyncPredicate;
@@ -80,8 +81,10 @@ public class ServerFlying implements ModInitializer {
     @Override
     public void onInitialize() {
         try {
-            config = new FlyConfig(FabricLoader.getInstance().getConfigDir().resolve("serverflying.properties"));
-            fly = new Fly(config);
+            Path configDir = FabricLoader.getInstance().getConfigDir();
+            config = new FlyConfig(configDir.resolve("serverflying.properties"));
+            AuditLog audit = new AuditLog(configDir.resolve("serverflying-audit.log"));
+            fly = new Fly(config, audit);
         } catch (IOException exception) {
             throw new IllegalStateException("Could not load Server Flying configuration", exception);
         }

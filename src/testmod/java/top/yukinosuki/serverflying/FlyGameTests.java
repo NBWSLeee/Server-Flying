@@ -18,6 +18,7 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.fabricmc.fabric.api.permission.v1.PermissionContext;
 import net.fabricmc.fabric.api.permission.v1.PermissionEvents;
 import net.fabricmc.fabric.api.permission.v1.PermissionNode;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.ExecutionCommandSource;
@@ -1281,6 +1282,142 @@ public class FlyGameTests {
         } finally {
             Files.deleteIfExists(path);
             Files.deleteIfExists(directory);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void groupWhitelistAndBlacklistControlFlightAccess(GameTestHelper helper) throws CommandSyntaxException {
+        ServerPlayer alice = player(helper, GameType.SURVIVAL, new GameProfile(UUID.randomUUID(), "GroupAlice"));
+        ServerPlayer bob = player(helper, GameType.SURVIVAL, new GameProfile(UUID.randomUUID(), "GroupBob"));
+        MinecraftServer server = helper.getLevel().getServer();
+        CommandSourceStack console = server.createCommandSourceStack();
+        if (ServerFlying.config().groupExists("trusted")) {
+            // A previous failed run of this test may have left the group behind; start from a clean slate.
+            execute(console, "fly group delete trusted");
+        }
+        try {
+            execute(console, "fly group create trusted");
+            rejects(helper, console, "fly group create trusted");
+            execute(console, "fly group add trusted " + alice.getGameProfile().name());
+            rejects(helper, console, "fly group add trusted " + alice.getGameProfile().name());
+
+            // A blacklisted player cannot (re)start flight, and an already-flying one is disabled immediately.
+            execute(console, "fly group blacklist trusted");
+            rejects(helper, alice.createCommandSourceStack(), "fly true");
+            execute(bob, "fly true");
+            helper.assertTrue(ServerFlying.flightMovementLimitSquared(bob, 1f) > 1f,
+                    "An unlisted player must be unaffected by another group's blacklist");
+            execute(console, "fly group blacklist off");
+            execute(alice, "fly true");
+            helper.assertTrue(ServerFlying.flightMovementLimitSquared(alice, 1f) > 1f,
+                    "Alice must be able to fly once the blacklist is lifted");
+            execute(console, "fly group blacklist trusted");
+            helper.assertValueEqual(ServerFlying.flightMovementLimitSquared(alice, 1f), 1f,
+                    "A blacklisted player must immediately lose the expanded flight movement bound");
+            helper.assertTrue(ServerFlying.flightMovementLimitSquared(bob, 1f) > 1f,
+                    "An unlisted player's flight must be unaffected by another group's blacklist");
+
+            // Whitelist: only members of the group may fly.
+            execute(console, "fly group blacklist off");
+            execute(bob, "fly false");
+            execute(console, "fly group whitelist trusted");
+            execute(alice, "fly true");
+            helper.assertTrue(ServerFlying.flightMovementLimitSquared(alice, 1f) > 1f,
+                    "A whitelisted player must keep flight access");
+            rejects(helper, bob.createCommandSourceStack(), "fly true");
+
+            execute(console, "fly group remove trusted " + alice.getGameProfile().name());
+            rejects(helper, console, "fly group remove trusted " + alice.getGameProfile().name());
+            helper.assertValueEqual(ServerFlying.flightMovementLimitSquared(alice, 1f), 1f,
+                    "Removing the last member must enforce an empty whitelist");
+        } finally {
+            execute(console, "fly group blacklist off");
+            execute(console, "fly group whitelist off");
+            if (ServerFlying.config().groupExists("trusted")) {
+                execute(console, "fly group delete trusted");
+            }
+        }
+        execute(alice, "fly true");
+        execute(bob, "fly true");
+        helper.assertTrue(ServerFlying.flightMovementLimitSquared(alice, 1f) > 1f
+                        && ServerFlying.flightMovementLimitSquared(bob, 1f) > 1f,
+                "Clearing the group restrictions must restore flight access for everyone");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void verticalSpeedMultiplierScalesAscentIndependently(GameTestHelper helper) throws CommandSyntaxException {
+        ServerPlayer player = player(helper, GameType.SURVIVAL, new GameProfile(UUID.randomUUID(), "VerticalFly"));
+        MinecraftServer server = helper.getLevel().getServer();
+        CommandSourceStack console = server.createCommandSourceStack();
+        execute(player, "fly");
+        execute(player, "fly speed 10");
+        try {
+            float baseline = ServerFlying.flightMovementLimitSquared(player, 1f);
+            rejects(helper, player.createCommandSourceStack(), "fly verticalSpeed 3");
+            execute(console, "fly verticalSpeed 3");
+            float scaled = ServerFlying.flightMovementLimitSquared(player, 1f);
+            helper.assertTrue(scaled > baseline, "Raising the vertical speed multiplier must expand the flight movement bound");
+
+            execute(console, "fly verticalSpeed default");
+            helper.assertValueEqual(ServerFlying.flightMovementLimitSquared(player, 1f), baseline,
+                    "Resetting the vertical speed multiplier must restore the original bound");
+
+            rejects(helper, console, "fly verticalSpeed 0.05");
+            rejects(helper, console, "fly verticalSpeed 11");
+        } finally {
+            execute(console, "fly verticalSpeed default");
+            execute(player, "fly speed 1");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void reloadCommandAppliesDiskChangesWithoutRestart(GameTestHelper helper) throws CommandSyntaxException, IOException {
+        ServerPlayer player = player(helper, GameType.SURVIVAL, new GameProfile(UUID.randomUUID(), "ReloadFly"));
+        MinecraftServer server = helper.getLevel().getServer();
+        CommandSourceStack console = server.createCommandSourceStack();
+        rejects(helper, player.createCommandSourceStack(), "fly reload");
+
+        Path path = FabricLoader.getInstance().getConfigDir().resolve("serverflying.properties");
+        String original = Files.readString(path);
+        try {
+            execute(console, "fly maxSpeed 7.5");
+            helper.assertValueEqual(ServerFlying.config().maxSpeed(), 7.5f,
+                    "Setting the max speed through the command must update the live configuration");
+
+            Files.writeString(path, Files.readString(path).replace("maxSpeed=7.5", "maxSpeed=42.0"));
+            helper.assertValueEqual(ServerFlying.config().maxSpeed(), 7.5f,
+                    "Editing the file directly must not affect the running server before a reload");
+
+            execute(console, "fly reload");
+            helper.assertValueEqual(ServerFlying.config().maxSpeed(), 42.0f,
+                    "/fly reload must apply settings edited on disk without restarting the server");
+        } finally {
+            Files.writeString(path, original);
+            execute(console, "fly reload");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void noclipMakesPlayersUnpushable(GameTestHelper helper) throws CommandSyntaxException {
+        ServerPlayer player = player(helper, GameType.SURVIVAL, new GameProfile(UUID.randomUUID(), "NoclipPushFly"));
+        execute(player, "fly");
+        try {
+            helper.assertTrue(player.isPushable(), "A flying player without noclip must still be pushable by other entities");
+            execute(player, "fly noclip true");
+            helper.assertTrue(ServerFlying.isNoclipActive(player), "Noclip must be active while flying with it enabled");
+            helper.assertFalse(player.isPushable(),
+                    "A noclipping player must not be pushable, matching the suppressed block collision");
+            execute(player, "fly noclip false");
+            helper.assertTrue(player.isPushable(), "Turning off noclip must restore normal pushing");
+            execute(player, "fly noclip true");
+            execute(player, "fly");
+            helper.assertTrue(player.isPushable(), "Ending flight must leave the player pushable again");
+        } finally {
+            execute(player, "fly noclip default");
         }
         helper.succeed();
     }
