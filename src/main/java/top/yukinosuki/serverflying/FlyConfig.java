@@ -23,15 +23,15 @@ final class FlyConfig {
     static final float MIN_SPEED = 0.1f;
     static final float DEFAULT_MAX_SPEED = 100.0f;
     static final int MAX_PRESETS = 16;
-    static final float MIN_VERTICAL_SPEED_MULTIPLIER = 0.1f;
-    static final float MAX_VERTICAL_SPEED_MULTIPLIER = 10.0f;
-    static final float DEFAULT_VERTICAL_SPEED_MULTIPLIER = 1.0f;
+    static final float DEFAULT_SPEED_MULTIPLIER = 1.0f;
     private static final String DIMENSION_SPEED_PREFIX = "dimensionMaxSpeed.";
     private static final String GRANT_PREFIX = "flightGrant.";
     private static final String PRESET_PREFIX = "speedPreset.";
     private static final String ACTION_BAR_PREFIX = "actionBar.";
     private static final String MAX_SPEED = "maxSpeed";
-    private static final String VERTICAL_SPEED_MULTIPLIER = "verticalSpeedMultiplier";
+    private static final String SPEED_MULTIPLIER = "speedMultiplier";
+    private static final String FORCE_SPEED = "forceSpeed";
+    private static final String SPEED_MULTIPLIER_PREFIX = "speedMultiplier.";
     private static final String DISABLED_DIMENSIONS = "disabledDimensions";
     private static final String SERVER_LANGUAGE = "language.server";
     private static final String PLAYER_LANGUAGE_PREFIX = "language.player.";
@@ -70,7 +70,7 @@ final class FlyConfig {
                         throw new IOException(key + " must be true or false in " + path);
                     }
                     loaded.setProperty(key, value);
-                } else if (Arrays.stream(SpeedAxis.values()).anyMatch(axis -> axis.lockKey.equals(key))) {
+                } else if (FORCE_SPEED.equals(key)) {
                     String value = loaded.getProperty(key).trim();
                     if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) {
                         throw new IOException(key + " must be true or false in " + path);
@@ -91,11 +91,9 @@ final class FlyConfig {
                 }
             }
             loadedMaxSpeed = parseSpeed(MAX_SPEED, loaded.getProperty(MAX_SPEED, Float.toString(DEFAULT_MAX_SPEED)).trim());
-            for (SpeedAxis axis : SpeedAxis.values()) {
-                for (String key : loaded.stringPropertyNames()) {
-                    if (axis.matches(key) && !key.equals(axis.lockKey)) {
-                        loaded.setProperty(key, Float.toString(axis.parse(loaded.getProperty(key).trim())));
-                    }
+            for (String key : loaded.stringPropertyNames()) {
+                if (key.equals(SPEED_MULTIPLIER) || key.startsWith(SPEED_MULTIPLIER_PREFIX)) {
+                    loaded.setProperty(key, Float.toString(parseSpeed(key, loaded.getProperty(key).trim())));
                 }
             }
             for (String key : loaded.stringPropertyNames()) {
@@ -295,34 +293,35 @@ final class FlyConfig {
         save(option.playerKey(player), enabled == null ? null : enabled.toString());
     }
 
-    float globalSpeedValue(SpeedAxis axis) {
-        String value = properties.getProperty(axis.key);
-        return value == null ? axis.defaultValue : Float.parseFloat(value);
+    float globalSpeedValue() {
+        String value = properties.getProperty(SPEED_MULTIPLIER);
+        return value == null ? DEFAULT_SPEED_MULTIPLIER : Float.parseFloat(value);
     }
 
-    boolean isSpeedForced(SpeedAxis axis) {
-        return Boolean.parseBoolean(properties.getProperty(axis.lockKey));
+    boolean isSpeedForced() {
+        return Boolean.parseBoolean(properties.getProperty(FORCE_SPEED));
     }
 
-    float playerSpeedValue(SpeedAxis axis, UUID player) {
-        String override = properties.getProperty(axis.playerKey(player));
-        return isSpeedForced(axis) || override == null ? globalSpeedValue(axis) : Float.parseFloat(override);
+    float playerSpeedValue(UUID player) {
+        String override = properties.getProperty(SPEED_MULTIPLIER_PREFIX + player);
+        return isSpeedForced() || override == null ? globalSpeedValue() : Float.parseFloat(override);
     }
 
-    String speedSource(SpeedAxis axis, UUID player) {
-        return settingSource(isSpeedForced(axis), axis.playerKey(player));
+    String speedSource(UUID player) {
+        return settingSource(isSpeedForced(), SPEED_MULTIPLIER_PREFIX + player);
     }
 
-    void setGlobalSpeedValue(SpeedAxis axis, float value, boolean forced) throws IOException {
+    void setGlobalSpeedValue(float value, boolean forced) throws IOException {
         Properties updated = new Properties();
         updated.putAll(properties);
-        updated.setProperty(axis.key, Float.toString(axis.parse(Float.toString(value))));
-        updated.setProperty(axis.lockKey, Boolean.toString(forced));
+        updated.setProperty(SPEED_MULTIPLIER, Float.toString(parseSpeed(SPEED_MULTIPLIER, Float.toString(value))));
+        updated.setProperty(FORCE_SPEED, Boolean.toString(forced));
         save(updated);
     }
 
-    void setPlayerSpeedValue(SpeedAxis axis, UUID player, Float value) throws IOException {
-        save(axis.playerKey(player), value == null ? null : Float.toString(axis.parse(value.toString())));
+    void setPlayerSpeedValue(UUID player, Float value) throws IOException {
+        save(SPEED_MULTIPLIER_PREFIX + player,
+                value == null ? null : Float.toString(parseSpeed(SPEED_MULTIPLIER, value.toString())));
     }
 
     // --- Flight access groups (whitelist/blacklist) ---
@@ -423,8 +422,7 @@ final class FlyConfig {
             try (Writer writer = Files.newBufferedWriter(temporary)) {
                 updated.store(writer, """
                         Server Flying settings.
-                        maxSpeed is a multiplier (0.1 to 100). verticalSpeedMultiplier scales ascend/descend speed
-                        independently of maxSpeed (0.1 to 10, default 1). disabledDimensions is a comma-separated
+                        maxSpeed is a multiplier (0.1 to 100). disabledDimensions is a comma-separated
                         list of dimension IDs. permissions.<feature>.level sets the minimum OP level (0 to 4).
                         group.list is a comma-separated list of flight access groups; group.members.<name> holds a
                         group's member UUIDs; group.whitelist/group.blacklist name the group (if any) used to
@@ -478,11 +476,8 @@ final class FlyConfig {
         PRESET("preset", 0),
         ACTION_BAR("actionBar", 0),
         MAX_SPEED("maxSpeed", 2),
-        VERTICAL_SPEED("verticalSpeed", 0),
         SPEED_GLOBAL("speedGlobal", 2),
         SPEED_FORCE("speedForce", 2),
-        VERTICAL_SPEED_GLOBAL("verticalSpeedGlobal", 2),
-        VERTICAL_SPEED_FORCE("verticalSpeedForce", 2),
         DIMENSION("dimension", 2),
         DIMENSION_SPEED("dimensionSpeed", 2),
         PLAYER("player", 2),
@@ -555,57 +550,6 @@ final class FlyConfig {
 
         private String playerKey(UUID player) {
             return playerPrefix + player;
-        }
-    }
-
-    /**
-     * A flight speed axis (horizontal or vertical) that follows the same personal/global/forced-global
-     * pattern as {@link FlightOption}, but for a float multiplier instead of a boolean.
-     */
-    enum SpeedAxis {
-        HORIZONTAL(FlightPermission.SPEED, FlightPermission.SPEED_GLOBAL, FlightPermission.SPEED_FORCE,
-                "horizontalSpeedMultiplier", "forceSpeedHorizontal", MIN_SPEED, DEFAULT_MAX_SPEED, 1.0f),
-        VERTICAL(FlightPermission.VERTICAL_SPEED, FlightPermission.VERTICAL_SPEED_GLOBAL,
-                FlightPermission.VERTICAL_SPEED_FORCE, VERTICAL_SPEED_MULTIPLIER, "forceSpeedVertical",
-                MIN_VERTICAL_SPEED_MULTIPLIER, MAX_VERTICAL_SPEED_MULTIPLIER, DEFAULT_VERTICAL_SPEED_MULTIPLIER);
-
-        final String key;
-        final FlightPermission permission;
-        final FlightPermission globalPermission;
-        final FlightPermission forcePermission;
-        final float min;
-        final float max;
-        final float defaultValue;
-        private final String lockKey;
-        private final String playerPrefix;
-
-        SpeedAxis(FlightPermission permission, FlightPermission globalPermission, FlightPermission forcePermission,
-                String key, String lockKey, float min, float max, float defaultValue) {
-            this.key = key;
-            this.permission = permission;
-            this.globalPermission = globalPermission;
-            this.forcePermission = forcePermission;
-            this.lockKey = lockKey;
-            this.min = min;
-            this.max = max;
-            this.defaultValue = defaultValue;
-            this.playerPrefix = key + ".";
-        }
-
-        private boolean matches(String property) {
-            return key.equals(property) || lockKey.equals(property) || property.startsWith(playerPrefix);
-        }
-
-        private String playerKey(UUID player) {
-            return playerPrefix + player;
-        }
-
-        private float parse(String value) {
-            float parsed = Float.parseFloat(value);
-            if (!(parsed >= min && parsed <= max)) {
-                throw new IllegalArgumentException(key + " must be between " + min + " and " + max);
-            }
-            return parsed;
         }
     }
 }

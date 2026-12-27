@@ -47,7 +47,6 @@ import net.minecraft.world.level.GameType;
 import top.yukinosuki.serverflying.FlyConfig.FlightGrant;
 import top.yukinosuki.serverflying.FlyConfig.FlightOption;
 import top.yukinosuki.serverflying.FlyConfig.FlightPermission;
-import top.yukinosuki.serverflying.FlyConfig.SpeedAxis;
 import top.yukinosuki.serverflying.mixin.CommandSourceStackAccessor;
 
 public final class Fly {
@@ -112,107 +111,47 @@ public final class Fly {
                 .then(permissionCommand()));
     }
 
-    // Horizontal speed allows up to 100x; vertical speed allows up to 10x. A single "/fly speed <value>" that
-    // sets both axes at once is bounded by the narrower range so the value is always valid for both.
-    private static final float COMBINED_MIN_SPEED = Math.max(FlyConfig.MIN_SPEED, FlyConfig.MIN_VERTICAL_SPEED_MULTIPLIER);
-    private static final float COMBINED_MAX_SPEED = Math.min(FlyConfig.DEFAULT_MAX_SPEED, FlyConfig.MAX_VERTICAL_SPEED_MULTIPLIER);
-
     private LiteralArgumentBuilder<CommandSourceStack> speedCommand() {
         return Commands.literal("speed")
                 .requires(PermissionPredicates.custom(context -> canUsePersonal(context, FlightPermission.SPEED)
-                        || canUsePersonal(context, FlightPermission.VERTICAL_SPEED)
-                        || canUseFeature(context, FlightPermission.SPEED_GLOBAL) || canUseFeature(context, FlightPermission.SPEED_FORCE)
-                        || canUseFeature(context, FlightPermission.VERTICAL_SPEED_GLOBAL)
-                        || canUseFeature(context, FlightPermission.VERTICAL_SPEED_FORCE), true))
+                        || canUseFeature(context, FlightPermission.SPEED_GLOBAL)
+                        || canUseFeature(context, FlightPermission.SPEED_FORCE), true))
                 .executes(context -> {
                     CommandSourceStack source = context.getSource();
                     ServerPlayer player = source.getPlayerOrException();
                     source.sendSuccess(() -> speedStatus(player), false);
                     return 1;
                 })
-                .then(Commands.argument("multiplier", FloatArgument.floatArg(COMBINED_MIN_SPEED, COMBINED_MAX_SPEED))
-                        .requires(PermissionPredicates.custom(context -> canUsePersonal(context, FlightPermission.SPEED)
-                                && canUsePersonal(context, FlightPermission.VERTICAL_SPEED), true))
-                        .executes(context -> setSpeedBothPersonal(context.getSource(),
+                .then(Commands.argument("multiplier", FloatArgument.floatArg(FlyConfig.MIN_SPEED, FlyConfig.DEFAULT_MAX_SPEED))
+                        .requires(PermissionPredicates.custom(context -> canUsePersonal(context, FlightPermission.SPEED), true))
+                        .executes(context -> setFlySpeedPersonal(context.getSource(),
                                 FloatArgument.getFloat(context, "multiplier"))))
                 .then(Commands.literal("default")
-                        .requires(PermissionPredicates.custom(context -> canUsePersonal(context, FlightPermission.SPEED)
-                                && canUsePersonal(context, FlightPermission.VERTICAL_SPEED), true))
-                        .executes(context -> setSpeedBothPersonal(context.getSource(), null)))
+                        .requires(PermissionPredicates.custom(context -> canUsePersonal(context, FlightPermission.SPEED), true))
+                        .executes(context -> setFlySpeedPersonal(context.getSource(), null)))
                 .then(Commands.literal("global")
-                        .requires(PermissionPredicates.custom(context ->
-                                (canUseFeature(context, FlightPermission.SPEED_GLOBAL) || canUseFeature(context, FlightPermission.SPEED_FORCE))
-                                        && (canUseFeature(context, FlightPermission.VERTICAL_SPEED_GLOBAL)
-                                                || canUseFeature(context, FlightPermission.VERTICAL_SPEED_FORCE)), true))
+                        .requires(PermissionPredicates.custom(context -> canUseFeature(context, FlightPermission.SPEED_GLOBAL)
+                                || canUseFeature(context, FlightPermission.SPEED_FORCE), true))
                         .executes(context -> {
-                            context.getSource().sendSuccess(() -> message("speed.both_global",
-                                    config.globalSpeedValue(SpeedAxis.HORIZONTAL), lockedText(config.isSpeedForced(SpeedAxis.HORIZONTAL)),
-                                    config.globalSpeedValue(SpeedAxis.VERTICAL), lockedText(config.isSpeedForced(SpeedAxis.VERTICAL))),
-                                    false);
+                            context.getSource().sendSuccess(() -> globalSpeedMessage(
+                                    config.globalSpeedValue(), config.isSpeedForced()), false);
                             return 1;
                         })
-                        .then(Commands.argument("value", FloatArgument.floatArg(COMBINED_MIN_SPEED, COMBINED_MAX_SPEED))
-                                .executes(context -> setGlobalSpeedBoth(context.getSource(),
-                                        FloatArgument.getFloat(context, "value"), null))
+                        .then(Commands.argument("value", FloatArgument.floatArg(FlyConfig.MIN_SPEED, FlyConfig.DEFAULT_MAX_SPEED))
+                                .executes(context -> changeGlobalSpeedValue(context.getSource(),
+                                        FloatArgument.getFloat(context, "value"), config.isSpeedForced()))
                                 .then(Commands.literal("force")
                                         .requires(PermissionPredicates.custom(context ->
                                                 canUseFeature(context, FlightPermission.SPEED_GLOBAL)
-                                                        && canUseFeature(context, FlightPermission.SPEED_FORCE)
-                                                        && canUseFeature(context, FlightPermission.VERTICAL_SPEED_GLOBAL)
-                                                        && canUseFeature(context, FlightPermission.VERTICAL_SPEED_FORCE), true))
-                                        .executes(context -> setGlobalSpeedBoth(context.getSource(),
+                                                        && canUseFeature(context, FlightPermission.SPEED_FORCE), true))
+                                        .executes(context -> setGlobalSpeed(context.getSource(),
                                                 FloatArgument.getFloat(context, "value"), true))))
                         .then(Commands.literal("force")
-                                .requires(PermissionPredicates.custom(context ->
-                                        canUseFeature(context, FlightPermission.SPEED_FORCE)
-                                                && canUseFeature(context, FlightPermission.VERTICAL_SPEED_FORCE), true))
+                                .requires(requirePermission(FlightPermission.SPEED_FORCE))
                                 .then(Commands.argument("locked", BooleanArgument.bool())
-                                        .executes(context -> setGlobalSpeedBoth(context.getSource(), null,
+                                        .executes(context -> setGlobalSpeed(context.getSource(), config.globalSpeedValue(),
                                                 BooleanArgument.getBool(context, "locked"))))))
-                .then(axisSpeedCommand(SpeedAxis.HORIZONTAL, "horizontal"))
-                .then(axisSpeedCommand(SpeedAxis.VERTICAL, "vertical"))
                 .then(presetCommand());
-    }
-
-    private LiteralArgumentBuilder<CommandSourceStack> axisSpeedCommand(SpeedAxis axis, String literal) {
-        return Commands.literal(literal)
-                .requires(PermissionPredicates.custom(context -> canUsePersonal(context, axis.permission)
-                        || canUseFeature(context, axis.globalPermission) || canUseFeature(context, axis.forcePermission), true))
-                .executes(context -> {
-                    CommandSourceStack source = context.getSource();
-                    requireAccess(source, axis.permission);
-                    UUID player = source.getPlayerOrException().getUUID();
-                    source.sendSuccess(() -> message("speed.current", speedLabel(axis), config.playerSpeedValue(axis, player),
-                            message(config.speedSource(axis, player))), false);
-                    return 1;
-                })
-                .then(Commands.argument("multiplier", FloatArgument.floatArg(axis.min, axis.max))
-                        .requires(PermissionPredicates.custom(context -> canUsePersonal(context, axis.permission), true))
-                        .executes(context -> setSpeedAxisPersonal(axis, context.getSource(),
-                                FloatArgument.getFloat(context, "multiplier"))))
-                .then(Commands.literal("default")
-                        .requires(PermissionPredicates.custom(context -> canUsePersonal(context, axis.permission), true))
-                        .executes(context -> setSpeedAxisPersonal(axis, context.getSource(), null)))
-                .then(Commands.literal("global")
-                        .requires(PermissionPredicates.custom(context -> canUseFeature(context, axis.globalPermission)
-                                || canUseFeature(context, axis.forcePermission), true))
-                        .executes(context -> {
-                            context.getSource().sendSuccess(() -> globalSpeedAxisMessage(axis,
-                                    config.globalSpeedValue(axis), config.isSpeedForced(axis)), false);
-                            return 1;
-                        })
-                        .then(Commands.argument("value", FloatArgument.floatArg(axis.min, axis.max))
-                                .executes(context -> changeGlobalSpeedAxisValue(context.getSource(), axis,
-                                        FloatArgument.getFloat(context, "value"), config.isSpeedForced(axis)))
-                                .then(Commands.literal("force")
-                                        .requires(PermissionPredicates.custom(context -> canUseFeature(context, axis.globalPermission)
-                                                && canUseFeature(context, axis.forcePermission), true))
-                                        .executes(context -> setGlobalSpeedAxis(context.getSource(), axis,
-                                                FloatArgument.getFloat(context, "value"), true))))
-                        .then(Commands.literal("force").requires(requirePermission(axis.forcePermission))
-                                .then(Commands.argument("locked", BooleanArgument.bool())
-                                        .executes(context -> setGlobalSpeedAxis(context.getSource(), axis,
-                                                config.globalSpeedValue(axis), BooleanArgument.getBool(context, "locked"))))));
     }
 
     private LiteralArgumentBuilder<CommandSourceStack> maxSpeedCommand() {
@@ -956,7 +895,7 @@ public final class Fly {
             throw error("dimension_denied");
         }
         if (!player.hasAttached(SAVED_FLIGHT_SPEED)) {
-            float speed = VANILLA_SPEED * config.playerSpeedValue(SpeedAxis.HORIZONTAL, player.getUUID());
+            float speed = VANILLA_SPEED * config.playerSpeedValue(player.getUUID());
             player.setAttached(SAVED_FLIGHT_SPEED, speed);
             enable(player, speed, takeOff || player.getAbilities().flying);
         }
@@ -1038,9 +977,9 @@ public final class Fly {
         player.onUpdateAbilities();
     }
 
-    private void applyPersonalSpeedIfFlying(ServerPlayer player, SpeedAxis axis) {
-        if (axis == SpeedAxis.HORIZONTAL && player.hasAttached(SAVED_FLIGHT_SPEED)) {
-            applySpeed(player, config.playerSpeedValue(SpeedAxis.HORIZONTAL, player.getUUID()));
+    private void applyPersonalSpeedIfFlying(ServerPlayer player) {
+        if (player.hasAttached(SAVED_FLIGHT_SPEED)) {
+            applySpeed(player, config.playerSpeedValue(player.getUUID()));
         }
     }
 
@@ -1049,8 +988,7 @@ public final class Fly {
     }
 
     private float effectiveSpeed(ServerPlayer player, float savedSpeed) {
-        float requestedSpeed = config.isSpeedForced(SpeedAxis.HORIZONTAL)
-                ? VANILLA_SPEED * config.globalSpeedValue(SpeedAxis.HORIZONTAL) : savedSpeed;
+        float requestedSpeed = config.isSpeedForced() ? VANILLA_SPEED * config.globalSpeedValue() : savedSpeed;
         float permittedSpeed = canUseFeature(player, FlightPermission.SPEED) ? requestedSpeed : VANILLA_SPEED;
         return Math.clamp(permittedSpeed, VANILLA_SPEED * FlyConfig.MIN_SPEED, VANILLA_SPEED * speedLimit(player));
     }
@@ -1063,41 +1001,14 @@ public final class Fly {
         return 1;
     }
 
-    private int setSpeedAxisPersonal(SpeedAxis axis, CommandSourceStack source, Float value) throws CommandSyntaxException {
-        requireAccess(source, axis.permission);
-        ServerPlayer player = source.getPlayerOrException();
-        if (!players.containsKey(player.getUUID())) {
-            throw error("enable_flight");
-        }
-        if (config.isSpeedForced(axis)) {
-            throw error("setting_locked", speedLabel(axis));
-        }
-        if (axis == SpeedAxis.HORIZONTAL && value != null) {
-            float limit = speedLimit(player);
-            if (value > limit) {
-                throw error("speed_limit", limit);
-            }
-        }
-        saveSetting(() -> config.setPlayerSpeedValue(axis, player.getUUID(), value),
-                "Could not save the {} speed for {}", axis.key, player.getUUID());
-        applyPersonalSpeedIfFlying(player, axis);
-        float resolved = config.playerSpeedValue(axis, player.getUUID());
-        source.sendSuccess(() -> message(value == null ? "speed.personal_default" : "speed.personal",
-                speedLabel(axis), resolved), false);
-        return 1;
-    }
-
-    private int setSpeedBothPersonal(CommandSourceStack source, Float value) throws CommandSyntaxException {
+    private int setFlySpeedPersonal(CommandSourceStack source, Float value) throws CommandSyntaxException {
         requireAccess(source, FlightPermission.SPEED);
-        requireAccess(source, FlightPermission.VERTICAL_SPEED);
         ServerPlayer player = source.getPlayerOrException();
         if (!players.containsKey(player.getUUID())) {
             throw error("enable_flight");
         }
-        for (SpeedAxis axis : SpeedAxis.values()) {
-            if (config.isSpeedForced(axis)) {
-                throw error("setting_locked", speedLabel(axis));
-            }
+        if (config.isSpeedForced()) {
+            throw error("setting_locked", message("speed.label"));
         }
         if (value != null) {
             float limit = speedLimit(player);
@@ -1105,89 +1016,41 @@ public final class Fly {
                 throw error("speed_limit", limit);
             }
         }
-        UUID id = player.getUUID();
-        saveSetting(() -> {
-            config.setPlayerSpeedValue(SpeedAxis.HORIZONTAL, id, value);
-            config.setPlayerSpeedValue(SpeedAxis.VERTICAL, id, value);
-        }, "Could not save the flight speed for {}", id);
-        applyPersonalSpeedIfFlying(player, SpeedAxis.HORIZONTAL);
-        source.sendSuccess(() -> message(value == null ? "speed.personal_default_both" : "speed.personal_both",
-                config.playerSpeedValue(SpeedAxis.HORIZONTAL, id), config.playerSpeedValue(SpeedAxis.VERTICAL, id)), false);
+        saveSetting(() -> config.setPlayerSpeedValue(player.getUUID(), value),
+                "Could not save the flight speed for {}", player.getUUID());
+        applyPersonalSpeedIfFlying(player);
+        float resolved = config.playerSpeedValue(player.getUUID());
+        source.sendSuccess(() -> message(value == null ? "speed.personal_default" : "speed.personal", resolved), false);
         return 1;
     }
 
-    private static Component globalSpeedAxisMessage(SpeedAxis axis, float value, boolean forced) {
-        return message(forced ? "speed.global_locked" : "speed.global", speedLabel(axis), value);
+    private static Component globalSpeedMessage(float value, boolean forced) {
+        return message(forced ? "speed.global_locked" : "speed.global", value);
     }
 
-    private int changeGlobalSpeedAxisValue(CommandSourceStack source, SpeedAxis axis, float value, boolean forced)
-            throws CommandSyntaxException {
-        requireFeature(source, axis.globalPermission);
-        if (forced && !canUseFeature(source, axis.forcePermission)) {
-            throw error("setting_locked", speedLabel(axis));
-        }
-        return setGlobalSpeedAxis(source, axis, value, forced);
-    }
-
-    private int setGlobalSpeedAxis(CommandSourceStack source, SpeedAxis axis, float value, boolean forced)
-            throws CommandSyntaxException {
-        saveSetting(() -> config.setGlobalSpeedValue(axis, value, forced), "Could not save the global {} speed", axis.key);
-        refreshGlobalSpeed(source.getServer(), axis);
-        announceGlobalSpeedAxis(source, axis, value, forced);
-        audit.record(source, "set the global " + axis.key + " to " + value + "x" + (forced ? " (locked)" : ""));
-        return 1;
-    }
-
-    private int setGlobalSpeedBoth(CommandSourceStack source, Float value, Boolean forced) throws CommandSyntaxException {
+    private int changeGlobalSpeedValue(CommandSourceStack source, float value, boolean forced) throws CommandSyntaxException {
         requireFeature(source, FlightPermission.SPEED_GLOBAL);
-        requireFeature(source, FlightPermission.VERTICAL_SPEED_GLOBAL);
-        boolean horizontalForced = forced != null ? forced : config.isSpeedForced(SpeedAxis.HORIZONTAL);
-        boolean verticalForced = forced != null ? forced : config.isSpeedForced(SpeedAxis.VERTICAL);
-        if ((horizontalForced && !canUseFeature(source, FlightPermission.SPEED_FORCE))
-                || (verticalForced && !canUseFeature(source, FlightPermission.VERTICAL_SPEED_FORCE))) {
-            throw error("setting_locked", message("speed.both"));
+        if (forced && !canUseFeature(source, FlightPermission.SPEED_FORCE)) {
+            throw error("setting_locked", message("speed.label"));
         }
-        float horizontalValue = value != null ? value : config.globalSpeedValue(SpeedAxis.HORIZONTAL);
-        float verticalValue = value != null ? value : config.globalSpeedValue(SpeedAxis.VERTICAL);
-        saveSetting(() -> {
-            config.setGlobalSpeedValue(SpeedAxis.HORIZONTAL, horizontalValue, horizontalForced);
-            config.setGlobalSpeedValue(SpeedAxis.VERTICAL, verticalValue, verticalForced);
-        }, "Could not save the global flight speed settings");
-        refreshGlobalSpeed(source.getServer(), SpeedAxis.HORIZONTAL);
-        tick(source.getServer());
-        announceGlobalSpeedBoth(source, horizontalValue, verticalValue, horizontalForced, verticalForced);
-        audit.record(source, "set the global flight speed to " + horizontalValue + "x horizontal / " + verticalValue
-                + "x vertical" + ((horizontalForced || verticalForced) ? " (locked)" : ""));
+        return setGlobalSpeed(source, value, forced);
+    }
+
+    private int setGlobalSpeed(CommandSourceStack source, float value, boolean forced) throws CommandSyntaxException {
+        saveSetting(() -> config.setGlobalSpeedValue(value, forced), "Could not save the global flight speed");
+        refreshGlobalSpeed(source.getServer());
+        announceGlobalMessage(source, globalSpeedMessage(value, forced));
+        audit.record(source, "set the global flight speed to " + value + "x" + (forced ? " (locked)" : ""));
         return 1;
     }
 
-    private void refreshGlobalSpeed(MinecraftServer server, SpeedAxis axis) {
-        if (axis == SpeedAxis.HORIZONTAL) {
-            for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-                if (player.hasAttached(SAVED_FLIGHT_SPEED)) {
-                    applySpeed(player, config.playerSpeedValue(SpeedAxis.HORIZONTAL, player.getUUID()));
-                }
+    private void refreshGlobalSpeed(MinecraftServer server) {
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (player.hasAttached(SAVED_FLIGHT_SPEED)) {
+                applySpeed(player, config.playerSpeedValue(player.getUUID()));
             }
         }
         tick(server);
-    }
-
-    private static Component speedLabel(SpeedAxis axis) {
-        return message(axis == SpeedAxis.HORIZONTAL ? "speed.axis.horizontal" : "speed.axis.vertical");
-    }
-
-    private static Component lockedText(boolean forced) {
-        return message(forced ? "state.locked" : "state.unlocked");
-    }
-
-    private static void announceGlobalSpeedAxis(CommandSourceStack source, SpeedAxis axis, float value, boolean forced) {
-        announceGlobalMessage(source, globalSpeedAxisMessage(axis, value, forced));
-    }
-
-    private static void announceGlobalSpeedBoth(CommandSourceStack source, float horizontalValue, float verticalValue,
-            boolean horizontalForced, boolean verticalForced) {
-        announceGlobalMessage(source, message("speed.both_global", horizontalValue, lockedText(horizontalForced),
-                verticalValue, lockedText(verticalForced)));
     }
 
     private int showDimension(CommandSourceStack source, ServerLevel level) {
@@ -1229,9 +1092,6 @@ public final class Fly {
         if (config.dimensionMaxSpeed(dimension) != null) {
             speed.append("\n").append(dimensionSpeedMessage(dimension));
         }
-        UUID id = player.getUUID();
-        speed.append("\n").append(message("status.speed_vertical", config.playerSpeedValue(SpeedAxis.VERTICAL, id),
-                message(config.speedSource(SpeedAxis.VERTICAL, id))));
         return speed;
     }
 
@@ -1361,10 +1221,9 @@ public final class Fly {
             return vanillaLimitSquared;
         }
         // Horizontal sprint acceleration is twice the flight ability speed. Vertical input adds three times
-        // that speed, scaled by the independent vertical speed multiplier. Divide by the fraction of velocity
-        // lost per tick to bound sustained flight on both axes.
+        // that speed. Divide by the fraction of velocity lost per tick to bound sustained flight on both axes.
         double horizontalSpeed = 2.0 * approvedSpeed / (1.0 - 0.91f);
-        double verticalSpeed = 3.0 * approvedSpeed * config.playerSpeedValue(SpeedAxis.VERTICAL, player.getUUID()) / (1.0 - 0.6);
+        double verticalSpeed = 3.0 * approvedSpeed / (1.0 - 0.6);
         double flightLimitSquared = horizontalSpeed * horizontalSpeed + verticalSpeed * verticalSpeed;
         return (float) Math.max(vanillaLimitSquared, flightLimitSquared);
     }
