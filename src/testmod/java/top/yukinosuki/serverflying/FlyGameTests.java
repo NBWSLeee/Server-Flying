@@ -571,13 +571,13 @@ public class FlyGameTests {
 
         PositionTest fast = positionTest(helper);
         execute(fast.player(), "fly");
-        execute(fast.player(), "fly speed horizontal 50");
+        execute(fast.player(), "fly speed 50");
         moveFrom(helper, fast.player(), fast.channel(), start, target);
         helper.assertValueEqual(fast.player().position(), target, "The server must accept approved high-speed movement");
 
         PositionTest tooFast = positionTest(helper);
         execute(tooFast.player(), "fly");
-        execute(tooFast.player(), "fly speed horizontal 50");
+        execute(tooFast.player(), "fly speed 50");
         moveFrom(helper, tooFast.player(), tooFast.channel(), start, start.add(0, 140, 0));
         helper.assertValueEqual(tooFast.player().position(), start, "High-speed flight must still reject excessive movement");
         helper.succeed();
@@ -1343,33 +1343,6 @@ public class FlyGameTests {
         helper.assertTrue(ServerFlying.flightMovementLimitSquared(alice, 1f) > 1f
                         && ServerFlying.flightMovementLimitSquared(bob, 1f) > 1f,
                 "Clearing the group restrictions must restore flight access for everyone");
-        helper.succeed();
-    }
-
-    @GameTest
-    public void verticalSpeedMultiplierScalesAscentIndependently(GameTestHelper helper) throws CommandSyntaxException {
-        ServerPlayer player = player(helper, GameType.SURVIVAL, new GameProfile(UUID.randomUUID(), "VerticalFly"));
-        MinecraftServer server = helper.getLevel().getServer();
-        CommandSourceStack console = server.createCommandSourceStack();
-        execute(player, "fly");
-        execute(player, "fly speed horizontal 10");
-        try {
-            float baseline = ServerFlying.flightMovementLimitSquared(player, 1f);
-            rejects(helper, player.createCommandSourceStack(), "fly speed vertical global 3");
-            execute(console, "fly speed vertical global 3");
-            float scaled = ServerFlying.flightMovementLimitSquared(player, 1f);
-            helper.assertTrue(scaled > baseline, "Raising the vertical speed multiplier must expand the flight movement bound");
-
-            execute(console, "fly speed vertical global 1");
-            helper.assertValueEqual(ServerFlying.flightMovementLimitSquared(player, 1f), baseline,
-                    "Resetting the vertical speed multiplier must restore the original bound");
-
-            rejects(helper, console, "fly speed vertical global 0.05");
-            rejects(helper, console, "fly speed vertical global 11");
-        } finally {
-            execute(console, "fly speed vertical global 1");
-            execute(player, "fly speed horizontal default");
-        }
         helper.succeed();
     }
 
