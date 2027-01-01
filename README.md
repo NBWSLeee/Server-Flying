@@ -8,12 +8,14 @@
 
 Server Flying adds `/fly` to Fabric servers. Players can toggle flight, adjust their speed, and control fall damage. Vanilla clients can join and use regular flight. Noclip, Translucent View, and instant stop require Server Flying on both the server and the player's client.
 
+Also available on [CurseForge](https://www.curseforge.com/minecraft/mc-mods/server-flying).
+
 ## Supported versions
 
 | Minecraft | Mod version | Source branch | Java | Fabric Loader | Fabric API |
 | --- | --- | --- | --- | --- | --- |
-| 26.4 | `1.7.0+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
-| 26.4.1 | `1.7.0+26.4.1` | [`26.4.1`](https://github.com/NBWSLeee/Server-Flying/tree/26.4.1) | 25+ | 0.20.1+ | 0.169.4+26.4.1 |
+| 26.4 | `1.7.1+26.4` | [`26.4`](https://github.com/NBWSLeee/Server-Flying/tree/26.4) | 25+ | 0.20.1+ | 0.169.4+26.4 |
+| 26.4.1 | `1.7.1+26.4.1` | [`26.4.1`](https://github.com/NBWSLeee/Server-Flying/tree/26.4.1) | 25+ | 0.20.1+ | 0.169.4+26.4.1 |
 
 ## Installation
 
