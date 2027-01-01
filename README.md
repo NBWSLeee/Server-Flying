@@ -4,7 +4,7 @@ This is the **development branch**, branched from `26.4`. It carries in-progress
 
 | Mod version | Java | Fabric Loader | Fabric API |
 | --- | --- | --- | --- |
-| `1.7.0+26.4` | 25+ | 0.20.1+ | 0.169.4+26.4 |
+| `1.7.1+26.4` | 25+ | 0.20.1+ | 0.169.4+26.4 |
 
 ## Build from source
 
