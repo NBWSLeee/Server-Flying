@@ -1,0 +1,142 @@
+name: Release / Send to CurseForge
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag (leave blank to upload all published releases)
+        required: false
+        type: string
+      release_type:
+        description: CurseForge release type
+        type: choice
+        options:
+          - release
+          - beta
+          - alpha
+        default: release
+  workflow_call:
+    inputs:
+      release_tag:
+        description: Release tag or an empty string for all published releases
+        required: true
+        type: string
+      release_type:
+        description: CurseForge release type (release, beta, or alpha)
+        required: false
+        type: string
+        default: release
+    secrets:
+      CURSEFORGE_API_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  curseforge:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      RELEASE_TYPE: ${{ inputs.release_type }}
+      CURSEFORGE_API_TOKEN: ${{ secrets.CURSEFORGE_API_TOKEN }}
+      CURSEFORGE_PROJECT_ID: '1903055'
+    steps:
+      - name: Upload release JARs to CurseForge
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$CURSEFORGE_API_TOKEN" ]]; then
+            echo 'Set CURSEFORGE_API_TOKEN in the repository Actions secrets.' >&2
+            exit 1
+          fi
+          case "$RELEASE_TYPE" in
+            release|beta|alpha) ;;
+            *)
+              echo 'release_type must be one of release, beta, alpha.' >&2
+              exit 1
+              ;;
+          esac
+
+          releases_api="repos/$GITHUB_REPOSITORY/releases"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            encoded_tag="$(jq -nr --arg tag "$RELEASE_TAG" '$tag | @uri')"
+            releases="$(gh api "$releases_api/tags/$encoded_tag" | jq -c 'select(.draft == false)')"
+          else
+            releases="$(gh api --paginate "$releases_api?per_page=100" |
+              jq -sc '[.[][] | select(.draft == false)] | sort_by(.published_at)[]')"
+          fi
+          if [[ -z "$releases" ]]; then
+            echo 'No matching published release found.' >&2
+            exit 1
+          fi
+
+          asset_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$asset_dir"' EXIT
+          curseforge_api="https://minecraft.curseforge.com/api/projects/$CURSEFORGE_PROJECT_ID"
+
+          upload() {
+            local jar="$1" mc_version="$2" changelog_file="$3"
+            local metadata
+            metadata="$(jq -n --rawfile changelog "$changelog_file" \
+              --arg mc "$mc_version" --arg type "$RELEASE_TYPE" '{
+                changelog: $changelog,
+                changelogType: "markdown",
+                releaseType: $type,
+                gameVersionNames: ["Fabric", $mc],
+                relations: {projects: [{slug: "fabric-api", type: "requiredDependency"}]}
+              }')"
+            local response
+            response="$(curl --silent --show-error --connect-timeout 10 --max-time 120 \
+              -H "X-Api-Token: $CURSEFORGE_API_TOKEN" \
+              --form-string "metadata=$metadata" \
+              -F "file=@$jar;type=application/java-archive" \
+              "$curseforge_api/upload-file")"
+            if ! jq -e '.id' <<< "$response" >/dev/null 2>&1; then
+              echo "CurseForge upload failed for ${jar##*/}: $response" >&2
+              return 1
+            fi
+            printf 'Uploaded %s as CurseForge file %s (Minecraft %s)\n' \
+              "${jar##*/}" "$(jq -r '.id' <<< "$response")" "$mc_version"
+          }
+
+          failed=0
+          while IFS= read -r release; do
+            tag="$(jq -r '.tag_name' <<< "$release")"
+            printf 'Uploading release %s\n' "$tag"
+            release_dir="$(mktemp -d "$asset_dir/release.XXXXXX")"
+            if ! gh release download --repo "$GITHUB_REPOSITORY" \
+              --dir "$release_dir" --pattern 'server-flying-*.jar' -- "$tag"; then
+              failed=1
+              continue
+            fi
+
+            declare -A jars_by_version=()
+            for jar in "$release_dir"/server-flying-*.jar; do
+              [[ -f "$jar" ]] || continue
+              filename="${jar##*/}"
+              case "$filename" in
+                *-sources.jar|*-javadoc.jar) continue ;;
+              esac
+              if [[ "$filename" =~ ^server-flying-[0-9]+\.[0-9]+\.[0-9]+\+([A-Za-z0-9.-]+)\.jar$ ]]; then
+                jars_by_version["${BASH_REMATCH[1]}"]="$jar"
+              fi
+            done
+            if (( ${#jars_by_version[@]} == 0 )); then
+              echo "Release $tag has no Server Flying JAR with a Minecraft version suffix." >&2
+              failed=1
+              continue
+            fi
+
+            changelog_file="$(mktemp -p "$release_dir")"
+            jq -r '.body // ""' <<< "$release" > "$changelog_file"
+
+            for mc_version in "${!jars_by_version[@]}"; do
+              upload "${jars_by_version[$mc_version]}" "$mc_version" "$changelog_file" || failed=1
+            done
+            unset jars_by_version
+          done <<< "$releases"
+          exit "$failed"

@@ -24,6 +24,22 @@ on:
         description: 'Markdown text. In the web form, start with escaped: and use \n for line breaks. Leave both notes fields blank to generate notes.'
         required: false
         type: string
+      send_to_telegram:
+        description: Send the release to Telegram
+        type: boolean
+        default: true
+      send_to_curseforge:
+        description: Upload the release to CurseForge
+        type: boolean
+        default: true
+      curseforge_release_type:
+        description: CurseForge release type
+        type: choice
+        options:
+          - release
+          - beta
+          - alpha
+        default: release
 
 permissions:
   contents: read
@@ -168,9 +184,20 @@ jobs:
 
   telegram:
     needs: [build, publish]
+    if: inputs.send_to_telegram
     uses: ./.github/workflows/release-telegram.yml
     with:
       release_tag: ${{ needs.build.outputs.tag }}
     secrets:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+  curseforge:
+    needs: [build, publish]
+    if: inputs.send_to_curseforge
+    uses: ./.github/workflows/release-curseforge.yml
+    with:
+      release_tag: ${{ needs.build.outputs.tag }}
+      release_type: ${{ inputs.curseforge_release_type }}
+    secrets:
+      CURSEFORGE_API_TOKEN: ${{ secrets.CURSEFORGE_API_TOKEN }}
