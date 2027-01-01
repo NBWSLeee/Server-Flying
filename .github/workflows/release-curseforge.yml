@@ -86,7 +86,7 @@ jobs:
                 changelog: $changelog,
                 changelogType: "markdown",
                 releaseType: $type,
-                gameVersionNames: ["Fabric", $mc],
+                gameVersionNames: ["Fabric", "Client", "Server", $mc],
                 relations: {projects: [{slug: "fabric-api", type: "requiredDependency"}]}
               }')"
             local response
