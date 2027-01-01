@@ -86,7 +86,7 @@ jobs:
                 changelog: $changelog,
                 changelogType: "markdown",
                 releaseType: $type,
-                gameVersionNames: ["Fabric", "Client", "Server", $mc],
+                gameVersionNames: ["Fabric", "Client", "Server", "Java 25", $mc],
                 relations: {projects: [{slug: "fabric-api", type: "requiredDependency"}]}
               }')"
             local response
@@ -132,7 +132,8 @@ jobs:
             fi
 
             changelog_file="$(mktemp -p "$release_dir")"
-            jq -r '.body // ""' <<< "$release" > "$changelog_file"
+            jq -r '.html_url' <<< "$release" > "$changelog_file"
+            jq -r '.body // ""' <<< "$release" | tail -n +2 >> "$changelog_file"
 
             for mc_version in "${!jars_by_version[@]}"; do
               upload "${jars_by_version[$mc_version]}" "$mc_version" "$changelog_file" || failed=1
