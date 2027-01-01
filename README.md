@@ -4,7 +4,7 @@ This branch builds Server Flying for Minecraft **26.4.1**. For commands, configu
 
 | Mod version | Java | Fabric Loader | Fabric API |
 | --- | --- | --- | --- |
-| `1.7.0+26.4.1` | 25+ | 0.20.1+ | 0.169.4+26.4.1 |
+| `1.7.1+26.4.1` | 25+ | 0.20.1+ | 0.169.4+26.4.1 |
 
 ## Build from source
 
